@@ -46,7 +46,7 @@
       this._g = new Float32Array(N); this._from = new Int32Array(N);
       this._st = new Uint32Array(N); this._cl = new Uint32Array(N); this._stamp = 0;
       this._hf = []; this._hi = [];
-      this._head = new Int32Array(N); this._nxt = []; this._sight = new Map();
+      this._head = new Int32Array(N); this._nxt = []; this._sight = new Map(); this.flashes = [];
 
       // Players on the same team are allies: they share vision and never shoot each other.
       // With no team given, everyone is on their own side.
@@ -728,6 +728,7 @@
       src.facing = Math.atan2(t.y - src.y, t.x - src.x);
       let dmg = src.massed ? d.dmg * d.horde : d.dmg;
       if (src.rank) dmg *= 1 + R.VET_DMG * src.rank;
+      if (t.owner >= 0 && R.daylight(this.tick).night > 0.3) this.flashes.push(src.x, src.y, t.owner);   // at night, firing gives you away
       if (d.dtype === 'bullet' || d.dtype === 'beam') {
         this.events.push({ type: d.dtype, x: src.x, y: src.y, tx: t.x, ty: t.y });
         this.hit(t, dmg, d.dtype, src.owner, src);
@@ -900,18 +901,25 @@
       return o;
     }
     updateFog() {
-      const W = this.W, H = this.H;
-      for (const p of this.players) p.visible.fill(0);
-      for (const e of this.ents) {
-        if (e.owner < 0 || e.dead) continue;
-        const p = this.players[e.owner], o = this.sightOffsets(e.kind === 'building' && !e.built ? 2 : e.def.sight);
-        const cx = e.x | 0, cy = e.y | 0;
+      const W = this.W, H = this.H, night = R.daylight(this.tick).night;
+      const reveal = (p, cx, cy, o) => {
         for (let k = 0; k < o.length; k += 2) {
           const x = cx + o[k], y = cy + o[k + 1];
           if (x < 0 || y < 0 || x >= W || y >= H) continue;
           p.visible[y * W + x] = 1; p.explored[y * W + x] = 1;
         }
+      };
+      for (const p of this.players) p.visible.fill(0);
+      for (const e of this.ents) {
+        if (e.owner < 0 || e.dead) continue;
+        let r = e.kind === 'building' && !e.built ? 2 : e.def.sight;
+        if (night > 0) r = Math.max(2, Math.round(r * (1 - night * (e.kind === 'building' ? R.NIGHT_SIGHT.building : R.NIGHT_SIGHT.unit))));
+        reveal(this.players[e.owner], e.x | 0, e.y | 0, this.sightOffsets(r));
       }
+      // muzzle flashes since the last update: whoever was shot at sees where it came from
+      const fl = this.flashes;
+      for (let i = 0; i < fl.length; i += 3) reveal(this.players[fl[i + 2]], fl[i] | 0, fl[i + 1] | 0, this.sightOffsets(1));
+      fl.length = 0;
       this.fogV++;
     }
     recalc() {

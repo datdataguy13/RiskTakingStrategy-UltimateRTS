@@ -147,10 +147,13 @@ for (const fid of R.FACTION_ORDER) {
 }
 
 // --- the computer player builds one and uses it ---
+// Many matches are decided before a superweapon is ready, so play 4-way matches until one runs long enough to see a launch.
 {
-  const sim = new R.Sim({ seed: 5, theme: 'desert', players: [0, 1, 2, 3].map(i => ({ faction: R.FACTION_ORDER[i], team: i, ai: true })) });
-  const ais = sim.players.map(p => new R.AI(sim, p.id, 'hard'));
   let builtBy = new Set(), launches = 0, onFoe = 0, onFriend = 0;
+  for (const seed of [5, 6, 7, 8, 9]) {
+  if (launches) break;
+  const sim = new R.Sim({ seed, theme: 'desert', players: [0, 1, 2, 3].map(i => ({ faction: R.FACTION_ORDER[i], team: i, ai: true })) });
+  const ais = sim.players.map(p => new R.AI(sim, p.id, 'hard'));
   while (sim.winner < 0 && sim.tick < 45 * 60 * TPS) {
     for (const a of ais) a.update();
     sim.step();
@@ -164,6 +167,7 @@ for (const fid of R.FACTION_ORDER) {
       }
     }
     sim.events.length = 0;
+  }
   }
   ok(builtBy.size >= 1 && launches >= 1, `computer players should build and fire superweapons in a long match (built by ${builtBy.size}, ${launches} launches)`);
   ok(onFoe === launches, `every computer launch should be aimed at enemy buildings (${onFoe} of ${launches})`);

@@ -164,7 +164,8 @@
     music: { get: () => R.Music.enabled, flip: () => R.Music.toggle() },
     sfx: { get: () => R.Snd.sfx, flip: () => { R.Snd.set('sfx', !R.Snd.sfx); R.Snd.play('click'); } },
     voices: { get: () => R.Snd.voices, flip: () => { R.Snd.set('voices', !R.Snd.voices); R.Snd.say('Voices on.', 'eva'); } },
-    fx: { get: () => R.FX.level === 'high', flip: () => R.FX.toggle() }
+    fx: { get: () => R.FX.level === 'high', flip: () => R.FX.toggle() },
+    weather: { get: () => R.FX.weather, flip: () => R.FX.toggleWeather() }
   };
   R.settingsUI = function () {
     for (const b of document.querySelectorAll('.settings button')) {
@@ -282,7 +283,7 @@
     while (all.length && !store.set('rts-replays', JSON.stringify(all))) all.pop();   // out of space: drop the oldest
   }
   function validReplay(r) {
-    return !!r && r.v === 1 && Number.isFinite(r.seed) && Number.isInteger(r.ticks) && r.ticks > 0 && Array.isArray(r.players) && r.players.length >= 2 && r.players.length <= R.MAX_PLAYERS &&
+    return !!r && r.v === R.REPLAY_V && Number.isFinite(r.seed) && Number.isInteger(r.ticks) && r.ticks > 0 && Array.isArray(r.players) && r.players.length >= 2 && r.players.length <= R.MAX_PLAYERS &&
       r.players.every(p => p && R.FACTIONS[p.faction] && Number.isInteger(p.team) && (p.ai === null || PAR[p.ai])) && Number.isInteger(r.me) && r.me >= 0 && r.me < r.players.length &&
       Array.isArray(r.log) && r.log.every(e => Array.isArray(e) && Number.isInteger(e[0]) && e[1] && typeof e[1] === 'object' && typeof e[1].type === 'string');
   }
@@ -318,7 +319,7 @@
     if (!f) return;
     let r = null;
     try { r = JSON.parse(await f.text()); } catch (err) { /* reported below */ }
-    if (!validReplay(r)) { $('rp-status').textContent = 'That file is not a replay from this game.'; return; }
+    if (!validReplay(r)) { $('rp-status').textContent = r && r.v && r.v !== R.REPLAY_V ? 'That replay is from an older version of the game and cannot be played back.' : 'That file is not a replay from this game.'; return; }
     $('rp-status').textContent = '';
     watch(r);
   });

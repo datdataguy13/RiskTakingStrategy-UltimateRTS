@@ -25,6 +25,7 @@
       this.sim = sim; this.me = me;
       this.cam = { x: 0, y: 0 }; this.fx = []; this.fxTop = []; this.pings = []; this.beacons = []; this.marks = []; this.time = 0; this.fogV = -1; this.frame = 0;
       this.pt = new R.Particles(sim.theme);   // debris, smoke and light (particles.js)
+      this.wx = new R.Weather(sim);           // rain, snow, sandstorms, day and night (weather.js)
       this.trauma = 0;   // screen shake, 0..1: added by explosions, decays every frame. Cosmetic only, the sim never sees it.
       this.calm = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
       this.buildTerrain();
@@ -73,6 +74,7 @@
       const d = this.offBy(x, y);
       if (d < 700) this.trauma = Math.min(1, this.trauma + amt * (1 - d / 700));
     }
+    dispose() { this.wx.dispose(); }
     onScreen(x, y, m) {
       const c = this.cam; m = m || 64;
       return x * T > c.x - m && x * T < c.x + this.vw + m && y * T > c.y - m && y * T < c.y + this.vh + m;
@@ -667,6 +669,11 @@
         }
       }
       for (const b of blds) if (b.owner === this.me || vis(b.x, b.y)) this.drawFire(g, b);
+      const night = this.wx.night;
+      if (night > 0.05) {                         // at night buildings show their lights and units carry a small glow
+        for (const b of blds) if (b.built && (b.owner === this.me || vis(b.x, b.y))) this.pt.light(b.x * T, b.y * T, Math.max(b.w, b.h) * T * 0.95, '255,214,150', 0.3 * night);
+        for (const u of units) this.pt.light(u._x, u._y, 30 + u.def.r * T, R.LIGHT.white, (u.owner === this.me ? 0.16 : 0.1) * night);
+      }
 
       for (const p of s.proj) {
         if (p.delay > 0 || !vis(p.x, p.y)) continue;
@@ -690,6 +697,8 @@
       this.drawFx(g, this.fx, dt);
       this.pt.update(dt);
       this.pt.draw(g);
+      this.wx.update(dt, cam, this.vw, this.vh, this.pt);
+      this.wx.drawNight(g, cx, cy, this.dpr, this.pt);   // darkness first, so the lights below punch through it
       this.pt.drawLights(g, dt, false);
       let n = 0;
 
@@ -786,6 +795,7 @@
       this.pings.length = n;
 
       g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+      this.wx.draw(g);
       if (this.pt.on) g.drawImage(this.vig, 0, 0);
       if (ui.box) {
         const b = ui.box;

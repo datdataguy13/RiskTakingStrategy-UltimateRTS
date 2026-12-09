@@ -24,7 +24,7 @@ That site is the game against computer players, plus replays. Multiplayer needs 
 
 ## Replays
 
-Every finished match is recorded. Watch it from the end screen or the **Replays** tab, at up to 8× speed, from any player's side. The last four are kept in the browser; save one to a file to keep it or send it to someone, and load it with **Load a replay file**. A replay only plays back correctly on the same version of the game.
+Every finished match is recorded. Watch it from the end screen or the **Replays** tab, at up to 8× speed, from any player's side. The last four are kept in the browser; save one to a file to keep it or send it to someone, and load it with **Load a replay file**. A replay only plays back correctly on the same version of the game; replays from before day and night was added can no longer be played.
 
 ## Hosting
 
@@ -58,6 +58,14 @@ Run exactly one instance. Rooms live in that process's memory, so two instances 
 | People's Vanguard | Mortar Team | Mass Mobilization: units train 25% faster | Rocket Storm: 24 rockets over a wide area |
 | Jade Dragon Republic | Gatling Tank | Human Wave: massed bonus +45% | Firestorm: burns an area for eight seconds |
 
+## Day and night
+
+A day lasts 12 minutes and matches start in the morning. Night falls about 6 minutes in and lasts about 3 minutes; the clock shows ☀, ◐ or ☾ and the announcer calls nightfall and dawn.
+
+- **Night shortens sight:** units see 35% less far and buildings 15% less, so ambushes work and Guard Towers only fire at what can be seen.
+- **Firing gives you away:** at night a unit that shoots is briefly revealed to the side it shot at.
+- The battlefield goes dark except where fires, gunfire, buildings and units light it up. **Weather & night** in Settings turns off the darkness on screen, but not the shorter sight.
+
 ## Sound and voices
 
 **Settings**, on the main menu and in the in-game menu (`P`), switch music, sound effects, voices and visual effects on or off one by one; your choices are remembered. `M` mutes everything at once during a match.
@@ -65,6 +73,8 @@ Run exactly one instance. Rooms live in that process's memory, so two instances 
 Battle sounds are placed in stereo by where they happen on screen, and sounds just off screen are quieter and muffled. Big explosions shake the camera; the shake is off if your system is set to reduce motion.
 
 Explosions throw debris, sparks and smoke; fires and muzzle flashes light up their surroundings; vehicles kick up dust and wrecks smoulder. On a slower computer, switch off **Visual effects** in Settings to turn particles and lighting off.
+
+Each map has its own weather: rain showers and thunderstorms on grassland, snow from flurries to blizzards in winter, and the occasional sandstorm in the desert. Every player sees the same weather at the same moment; it is only for looks. Switch it off with **Weather & night** in Settings.
 
 The music is generated as you play and follows the fighting. It stays calm while you build, picks up when shots are heard, and goes into full battle mode in a big fight, then winds back down. Each faction has its own key, tempo and drum feel, and a match ends with a victory or defeat sting.
 

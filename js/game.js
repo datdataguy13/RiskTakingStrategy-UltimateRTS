@@ -25,10 +25,11 @@
     this.replay = o.replay ? { log: o.replay.log, i: 0, speed: 1, end: o.replay.ticks } : null;
     this.log = [];                                  // every command with the tick it was applied on: the replay
     if (o.net) { o.net.pre = () => { for (const b of this.bots) b.update(); }; o.net.onCmd = c => this.log.push([sim.tick, c]); }
+    if (this.rend) this.rend.dispose();
     this.rend = new R.Renderer(cv, mm, sim, this.me);
     this.sel = []; this.groups = {}; this.mode = null; this.box = null; this.alert = null; this.lastAlertTick = -999;
     this.paused = false; this.over = false; this.acc = 0; this.cardKey = ''; this.keys = {}; this.hudTick = 5; this.outSeen = false;
-    this.spam = { key: '', at: 0, n: 0 }; this.quipAt = {}; this.idleRuns = 0; this.idleCheck = 0;
+    this.dark = undefined; this.spam = { key: '', at: 0, n: 0 }; this.quipAt = {}; this.idleRuns = 0; this.idleCheck = 0;
     for (let i = 0; i < (o.ff || 0) && !o.net && sim.winner < 0; i++) { localTick(); sim.events.length = 0; }
     this.rend.center(sim.players[this.me].home.x, sim.players[this.me].home.y + 1.5);
     $('pause').classList.add('hidden');
@@ -55,11 +56,11 @@
     s.step();
   }
   // The connection belongs to the lobby (main.js), which keeps it for a rematch: stopping only lets go of it.
-  game.stop = function () { this.running = false; R.Music.stop(); if (this.net) { this.net.pre = null; this.net.onCmd = null; this.net = null; } };
+  game.stop = function () { this.running = false; R.Music.stop(); if (this.rend) this.rend.dispose(); if (this.net) { this.net.pre = null; this.net.onCmd = null; this.net = null; } };
   // Everything needed to play this match back: same seed, same players, same commands on the same ticks.
   game.replayData = function () {
     const o = this.opts;
-    return { v: 1, date: Date.now(), seed: o.seed, theme: this.sim.theme, players: o.players.map(p => ({ faction: p.faction, team: p.team, ai: p.ai || null, name: p.name || '' })),
+    return { v: R.REPLAY_V, date: Date.now(), seed: o.seed, theme: this.sim.theme, players: o.players.map(p => ({ faction: p.faction, team: p.team, ai: p.ai || null, name: p.name || '' })),
       me: this.me, ticks: this.sim.tick, winner: this.sim.winner, log: this.log };
   };
   // ----- troop chatter (voice-lines.js) -----
@@ -433,7 +434,7 @@
     $('r-food').textContent = p.used + ' / ' + p.cap;
     $('r-food').parentNode.classList.toggle('warn', p.cap - p.used < 2);
     const sec = Math.floor(s.tick / TPS);
-    $('clock').textContent = Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
+    $('clock').textContent = game.rend.wx.clockIcon() + ' ' + Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
 
     const items = game.card();
     const key = items.map(i => i.act + i.name + i.cost + (i.lock ? 'L' : '') + (i.poor ? 'P' : '') + (i.on ? 'O' : '')).join('|');
@@ -538,6 +539,14 @@
     }
     s.events.length = 0;
     idleCheck();
+    // nightfall and dawn change how far everyone sees, so say so
+    const night = R.daylight(s.tick).night, dark = night > 0.5;
+    if (game.dark === undefined) game.dark = dark;
+    else if (dark !== game.dark) {
+      game.dark = dark;
+      if (dark) { game.say('Night has fallen: units see less far, and firing reveals your position'); Snd.say('Night has fallen.', 'eva'); }
+      else { game.say('Dawn: full sight restored'); Snd.say('Dawn.', 'eva'); }
+    }
     const la = s.players[game.me].lastAttack;
     if (la && la.tick === s.tick) {
       if (s.tick - game.lastAlertTick > 240 && !game.rend.onScreen(la.x, la.y, 0)) {

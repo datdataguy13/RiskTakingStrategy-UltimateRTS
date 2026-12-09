@@ -29,6 +29,7 @@
     g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
     return (sprites[col] = c);
   }
+  R.glowSprite = glowSprite;
 
   const rnd = (a, b) => a + Math.random() * (b - a);
   const DEBRIS = ['#2a2622', '#3a342d', '#4a443c', '#55504a', '#1c1a18'];

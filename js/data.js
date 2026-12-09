@@ -4,6 +4,21 @@
   const R = G.RTS = G.RTS || {};
   R.TILE = 32;        // pixels per tile
   R.TPS = 20;         // simulation ticks per second
+
+  // ----- day and night -----
+  // A day is 12 minutes; matches start mid-morning. Night shrinks sight (sim.js) and darkens the screen (weather.js).
+  // Only + - * / here: unlike Math.cos, those give identical results in every browser, which lockstep multiplayer needs.
+  R.DAY_SECS = 720;
+  R.NIGHT_SIGHT = { unit: 0.35, building: 0.15 };     // sight lost at full night
+  R.REPLAY_V = 2;                                       // bump when a change makes older replays play back differently
+  const ss = (a, b, x) => { const t = x <= a ? 0 : x >= b ? 1 : (x - a) / (b - a); return t * t * (3 - 2 * t); };
+  // phase 0..1 through the day (0.5 is midnight); night 0..1; warm 0..1 is the orange of sunset and sunrise
+  R.daylight = function (tick) {
+    const p = (tick / (R.DAY_SECS * R.TPS) + 0.8) % 1;
+    const night = p < 0.5 ? ss(0.33, 0.40, p) : 1 - ss(0.60, 0.67, p);
+    const warm = Math.max(0, 1 - Math.abs(p - 0.335) / 0.05, 1 - Math.abs(p - 0.665) / 0.05);
+    return { phase: p, night, warm };
+  };
   R.START_CASH = 600;
   R.MAX_FOOD = 150;
 

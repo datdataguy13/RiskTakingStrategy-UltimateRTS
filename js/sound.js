@@ -72,6 +72,7 @@
         case 'ping': this.tone(880, 880, 0.09, 'sine', 0.16); this.tone(1320, 1320, 0.16, 'sine', 0.16, 0.09); break;
         case 'promo': this.tone(660, 990, 0.16, 'triangle', 0.12); break;
         case 'siren': for (let k = 0; k < 3; k++) { this.tone(420, 880, 0.5, 'sawtooth', 0.07, k * 1.0); this.tone(880, 420, 0.5, 'sawtooth', 0.07, k * 1.0 + 0.5); } break;
+        case 'thunder': this.noise(0.25, 0.35, 'highpass', 2500, 900, 0); this.noise(2.8, 0.7, 'lowpass', 500, 50, 0.05); this.noise(1.8, 0.4, 'lowpass', 220, 40, 0.5); break;
         case 'nuke': this.noise(2.4, 0.9, 'lowpass', 2600, 35); this.tone(60, 20, 2.0, 'sine', 0.9); this.noise(0.9, 0.3, 'bandpass', 700, 150, 0.2); break;
       }
     },
