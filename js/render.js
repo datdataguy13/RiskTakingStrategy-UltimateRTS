@@ -15,6 +15,9 @@
       road: 'rgba(110,100,92,.5)', roadLite: 'rgba(150,140,128,.4)', rut: 'rgba(70,62,55,.35)' }
   };
 
+  // how much each battle sound heats up the music (music.js)
+  const HEAT = { shot: 0.012, cannon: 0.04, rocket: 0.035, arty: 0.05, flame: 0.02, boom: 0.06, die: 0.03, bigboom: 0.25, nuke: 1 };
+
   R.Renderer = class {
     constructor(canvas, mm, sim, me) {
       this.cv = canvas; this.g = canvas.getContext('2d');
@@ -62,6 +65,7 @@
       if (d > reach) return;
       const sx = x * T - this.cam.x, pan = Math.max(-1, Math.min(1, sx / this.vw * 2 - 1)) * 0.7;
       R.Snd.play(n, { pan, vol: d ? 0.75 * (1 - d / reach) : 1, muffle: d > 0 });
+      if (R.Music) R.Music.add((HEAT[n] || 0) * (d ? 0.5 : 1));   // what you can hear drives the music
     }
     // shake the camera; amt 0..1, fading with distance from the view
     shake(x, y, amt) {

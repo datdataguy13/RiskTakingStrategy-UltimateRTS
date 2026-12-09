@@ -79,6 +79,9 @@
       <input id="rp-file" type="file" accept=".json,application/json" class="hidden">
       <p id="rp-status" class="dim"></p>
     </div>
+    <h2>Settings</h2>
+    <div class="settings seg"><button data-opt="music">Music</button><button data-opt="sfx">Sound effects</button><button data-opt="voices">Voices</button><button data-opt="fx">Visual effects</button></div>
+    <p class="settings-note dim"></p>
     <div class="help">
       <div><b>Select</b> click or drag · double-click selects a unit type</div>
       <div><b>Order</b> right-click to move, attack or mine</div>
@@ -88,7 +91,7 @@
       <div><b>Airlift</b> right-click a transport with infantry to board · U, then click to paradrop</div>
       <div><b>Rally point</b> select a production building, right-click the map</div>
       <div><b>Camera</b> arrow keys, screen edges, minimap</div>
-      <div><b>Sound</b> M cycles all / effects only / off</div>
+      <div><b>Sound</b> M mutes everything · settings above or in the menu (P)</div>
       <div><b>Groups</b> Ctrl+1–9 to save, 1–9 to recall</div>
       <div><b>Research</b> select a Tech Lab to buy upgrades</div>
       <div><b>Superweapon</b> build it, wait for the charge, L then click</div>
@@ -103,7 +106,9 @@
     <h1 id="pause-title">Paused</h1>
     <p id="pause-note" class="dim"></p>
     <button id="resume" class="primary">Resume</button>
-    <button id="fxq">Effects: High</button>
+    <h2>Settings</h2>
+    <div class="settings seg"><button data-opt="music">Music</button><button data-opt="sfx">Sound effects</button><button data-opt="voices">Voices</button><button data-opt="fx">Visual effects</button></div>
+    <p class="settings-note dim"></p>
     <button id="quit">Quit to menu</button>
   </div>
 </div>
@@ -125,6 +130,7 @@
 <script src="js/ai.js"></script>
 <script src="js/net.js"></script>
 <script src="js/sound.js"></script>
+<script src="js/music.js"></script>
 <script src="js/particles.js"></script>
 <script src="js/render.js"></script>
 <script src="js/icons.js"></script>

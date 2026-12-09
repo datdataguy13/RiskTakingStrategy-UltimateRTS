@@ -4,14 +4,17 @@
   'use strict';
   const R = window.RTS;
 
+  const pref = (k, def) => { try { const v = localStorage.getItem(k); return v === null ? def : v === 'on'; } catch (e) { return def; } };
   const Snd = R.Snd = {
-    ctx: null, out: null, bus: null, pv: 1, buf: null, level: 2, last: {}, lastVoice: 0, lastLine: '', lastKind: '', picked: {},   // level: 2 all, 1 effects only, 0 mute
+    ctx: null, out: null, bus: null, pv: 1, buf: null, last: {}, lastVoice: 0, lastLine: '', lastKind: '', picked: {},
+    // settings (menu), remembered between visits; muted is the M key's quick mute-all, for this visit only
+    sfx: pref('rts-sfx', true), voices: pref('rts-voices', true), muted: false,
     init() {
       if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume(); return; }
       try {
         const c = this.ctx = new (window.AudioContext || window.webkitAudioContext)();
         this.out = c.createGain(); this.out.gain.value = 0.55;
-        const comp = c.createDynamicsCompressor(); this.out.connect(comp); comp.connect(c.destination);
+        const comp = this.comp = c.createDynamicsCompressor(); this.out.connect(comp); comp.connect(c.destination);   // music.js mixes in here too
         this.buf = c.createBuffer(1, c.sampleRate, c.sampleRate);
         const d = this.buf.getChannelData(0);
         for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
@@ -36,7 +39,7 @@
     // in stereo and dulls it when it happens off screen. World sounds also vary in pitch so volleys do not sound cloned.
     play(n, pos) {
       const c = this.ctx;
-      if (!c || !this.level || c.state !== 'running') return;
+      if (!c || !this.sfx || this.muted || c.state !== 'running') return;
       const now = c.currentTime, gap = n === 'shot' ? 0.045 : 0.09;
       if (now - (this.last[n] || -1) < gap) return;
       this.last[n] = now;
@@ -48,9 +51,9 @@
         if (c.createStereoPanner) { const p = c.createStereoPanner(); p.pan.value = Math.max(-1, Math.min(1, pos.pan || 0)); tail.connect(p); tail = p; }
         tail.connect(this.out); this.bus = v;
       }
-      try { this.sfx(n); } finally { this.bus = null; this.pv = 1; }
+      try { this.synth(n); } finally { this.bus = null; this.pv = 1; }
     },
-    sfx(n) {
+    synth(n) {
       switch (n) {
         case 'shot': this.noise(0.07, 0.22, 'bandpass', 2400, 900, 0, 1.2); this.tone(260, 90, 0.05, 'square', 0.05); break;
         case 'cannon': this.noise(0.28, 0.5, 'lowpass', 1400, 140); this.tone(130, 38, 0.28, 'sine', 0.55); break;
@@ -77,7 +80,7 @@
     // 'quip' = a joke tied to an event: interrupts unit chatter, waits for the announcer, never talks over another quip.
     say(text, kind, pitch, rate) {
       const ss = window.speechSynthesis;
-      if (this.level < 2 || !ss || !text) return false;
+      if (!this.voices || this.muted || !ss || !text) return false;
       const now = performance.now(), busy = ss.speaking || ss.pending;
       if (kind === 'ack') { if (busy || now - this.lastVoice < 1400) return false; }
       else if (kind === 'quip') {
@@ -111,10 +114,17 @@
       if (!lines || !lines.length) return false;
       return this.say(lines[Math.min(n, lines.length - 1)], 'quip', v.pitch, v.rate);
     },
-    cycle() {
-      this.level = (this.level + 2) % 3;
-      if (this.level < 2 && window.speechSynthesis) window.speechSynthesis.cancel();
-      return ['Sound off', 'Sound effects only (voices off)', 'Sound and voices on'][this.level];
+    // turn a setting on or off: 'sfx' or 'voices'
+    set(k, on) {
+      this[k] = on;
+      try { localStorage.setItem('rts-' + k, on ? 'on' : 'off'); } catch (e) { /* private mode */ }
+      if (k === 'voices' && !on && window.speechSynthesis) window.speechSynthesis.cancel();
+    },
+    // M key: silence everything (music too) without touching the settings
+    toggleMute() {
+      this.muted = !this.muted;
+      if (this.muted && window.speechSynthesis) window.speechSynthesis.cancel();
+      return this.muted ? 'All sound muted (M to unmute)' : 'Sound on';
     }
   };
 })();

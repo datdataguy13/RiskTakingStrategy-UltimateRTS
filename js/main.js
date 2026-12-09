@@ -158,10 +158,27 @@
   $('save').addEventListener('click', () => { if (replay) download(replay); });
   $('quit').addEventListener('click', toMenu);
   $('resume').addEventListener('click', () => game.togglePause());
-  // particles and glow are the heaviest drawing; 'Low' turns them off for slower computers
-  const fxLabel = () => { $('fxq').textContent = 'Effects: ' + (R.FX.level === 'high' ? 'High' : 'Low'); };
-  fxLabel();
-  $('fxq').addEventListener('click', () => { R.FX.toggle(); fxLabel(); });
+  // Settings: the same on/off row in the main menu and the pause menu. Each choice is remembered between visits.
+  // Visual effects (particles and lighting) are the heaviest drawing; turning them off helps slower computers.
+  const SETTINGS = {
+    music: { get: () => R.Music.enabled, flip: () => R.Music.toggle() },
+    sfx: { get: () => R.Snd.sfx, flip: () => { R.Snd.set('sfx', !R.Snd.sfx); R.Snd.play('click'); } },
+    voices: { get: () => R.Snd.voices, flip: () => { R.Snd.set('voices', !R.Snd.voices); R.Snd.say('Voices on.', 'eva'); } },
+    fx: { get: () => R.FX.level === 'high', flip: () => R.FX.toggle() }
+  };
+  R.settingsUI = function () {
+    for (const b of document.querySelectorAll('.settings button')) {
+      const on = SETTINGS[b.dataset.opt].get();
+      b.classList.toggle('on', on); b.setAttribute('aria-pressed', on);
+    }
+    for (const n of document.querySelectorAll('.settings-note')) n.textContent = R.Snd.muted ? 'All sound is muted. Press M in a match to unmute.' : '';
+  };
+  for (const row of document.querySelectorAll('.settings')) row.addEventListener('click', e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    R.Snd.init(); SETTINGS[b.dataset.opt].flip(); R.settingsUI();
+  });
+  R.settingsUI();
   $('btn-pause').addEventListener('click', () => game.togglePause());
 
   // ----- multiplayer lobby -----
@@ -323,6 +340,7 @@
     $('save').classList.toggle('hidden', !(rp ? last.rep : replay));
     if (rp) replay = last.rep;
     if (!rp) R.Snd.say(won ? 'Mission accomplished.' : 'Mission failed.', 'eva');
+    R.Music.stop(rp ? undefined : won);
     const diff = mp ? 'normal' : last.difficulty || 'normal', g = R.grade(sim, game.me, diff);
     let h = note ? `<p class="sub">${esc(note)}</p>` : '';
     if (rp) h += `<p class="sub">${sim.winner >= 0 ? esc(winners) + ' won' : 'The recording ends here'} after ${fmt(sim.tick / R.TPS)}.</p>`;

@@ -60,9 +60,13 @@ Run exactly one instance. Rooms live in that process's memory, so two instances 
 
 ## Sound and voices
 
+**Settings**, on the main menu and in the in-game menu (`P`), switch music, sound effects, voices and visual effects on or off one by one; your choices are remembered. `M` mutes everything at once during a match.
+
 Battle sounds are placed in stereo by where they happen on screen, and sounds just off screen are quieter and muffled. Big explosions shake the camera; the shake is off if your system is set to reduce motion.
 
-Explosions throw debris, sparks and smoke; fires and muzzle flashes light up their surroundings; vehicles kick up dust and wrecks smoulder. On a slower computer, open the menu (`P`) and set **Effects: Low** to turn particles and lighting off.
+Explosions throw debris, sparks and smoke; fires and muzzle flashes light up their surroundings; vehicles kick up dust and wrecks smoulder. On a slower computer, switch off **Visual effects** in Settings to turn particles and lighting off.
+
+The music is generated as you play and follows the fighting. It stays calm while you build, picks up when shots are heard, and goes into full battle mode in a big fight, then winds back down. Each faction has its own key, tempo and drum feel, and a match ends with a victory or defeat sting.
 
 Each faction's troops have a personality. They react to promotions, superweapons, idle Workers, running out of cash, oil or food, and to being clicked too many times. Every line is in `js/voice-lines.js`; edit it to change what they say.
 
@@ -83,7 +87,7 @@ Each faction's troops have a personality. They react to promotions, superweapons
 | Superweapon | select it, `L`, then click the target |
 | Chat (multiplayer) | `Enter`; `Tab` switches allies / everyone |
 | Map ping | `Alt`+click the map or minimap |
-| Sound | `M` cycles all / effects only / off |
+| Mute all sound | `M` (Settings choose music, effects and voices separately) |
 | Pause / menu | `P` |
 
 ## Tests

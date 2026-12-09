@@ -44,6 +44,7 @@
     this.say(this.replay ? 'Replay — use the controls at the top to change speed or switch sides.'
       : `${mine.name}${allies.length ? ' with ' + allies.map(p => p.name).join(', ') : ''} vs ${foes.map(p => p.name).join(', ')} — destroy every enemy building.`);
     Snd.say('Command link established.', 'eva');
+    R.Music.start(sim.players[this.me].faction);
     if (!this.running) { this.running = true; this.last = performance.now(); requestAnimationFrame(frame); }
   };
   // one tick of a local (single-player or replay) match
@@ -54,7 +55,7 @@
     s.step();
   }
   // The connection belongs to the lobby (main.js), which keeps it for a rematch: stopping only lets go of it.
-  game.stop = function () { this.running = false; if (this.net) { this.net.pre = null; this.net.onCmd = null; this.net = null; } };
+  game.stop = function () { this.running = false; R.Music.stop(); if (this.net) { this.net.pre = null; this.net.onCmd = null; this.net = null; } };
   // Everything needed to play this match back: same seed, same players, same commands on the same ticks.
   game.replayData = function () {
     const o = this.opts;
@@ -393,7 +394,7 @@
     if (k === 'Enter') { e.preventDefault(); return game.chatOpen(); }
     if (game.paused && !game.net) { if (k === 'Escape') game.togglePause(); return; }
     if (k === 'Escape') { if (game.mode) game.mode = null; else game.sel = []; return; }
-    if (k === 'm') return game.say(Snd.cycle());
+    if (k === 'm') { const t = Snd.toggleMute(); R.settingsUI(); return game.say(t); }
     if (k >= '0' && k <= '9') {
       if (e.ctrlKey || e.metaKey || e.altKey) { game.groups[k] = game.ownUnits().map(u => u.id); e.preventDefault(); return game.say('Group ' + k + ' set'); }
       const ids = (game.groups[k] || []).filter(id => game.sim.byId.has(id));
@@ -524,7 +525,7 @@
         game.say(`${ev.name} launched by ${game.pname(ev.owner)}!` + (foe ? ' (Space to jump there)' : ''), foe);
         Snd.play('siren'); Snd.say(foe ? 'Warning. Superweapon launch detected.' : 'Superweapon launched.', 'eva');
         if (ev.owner === game.me) game.quip('launch', 5); else if (foe) game.quip('incoming', 5);
-        if (foe) game.alert = { x: ev.x, y: ev.y, t: 6 };
+        if (foe) { game.alert = { x: ev.x, y: ev.y, t: 6 }; R.Music.add(0.9); }
         game.rend.onEvent(ev);
       }
       else if (ev.type === 'out') {
@@ -540,7 +541,7 @@
     const la = s.players[game.me].lastAttack;
     if (la && la.tick === s.tick) {
       if (s.tick - game.lastAlertTick > 240 && !game.rend.onScreen(la.x, la.y, 0)) {
-        game.say('We are under attack! (Space to jump there)', true); Snd.play('alert'); Snd.say('Our forces are under attack.', 'eva');
+        game.say('We are under attack! (Space to jump there)', true); Snd.play('alert'); Snd.say('Our forces are under attack.', 'eva'); R.Music.add(0.35);
         game.lastAlertTick = s.tick;
       }
       game.alert = { x: la.x, y: la.y, t: 4 };
@@ -565,6 +566,7 @@
     requestAnimationFrame(frame);
     const dt = Math.max(0, Math.min(0.1, (ts - game.last) / 1000)); game.last = ts;
     const s = game.sim, r = game.rend;
+    R.Music.setPaused(game.paused && !game.net);
     if (!game.over && (game.net || !game.paused)) {
       if (game.net) {                      // multiplayer: ticks are released by the server's turn clock
         game.net.advance(s, dt, events);
