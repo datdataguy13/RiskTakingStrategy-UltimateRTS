@@ -21,6 +21,7 @@
       this.mm = mm; this.mg = mm.getContext('2d');
       this.sim = sim; this.me = me;
       this.cam = { x: 0, y: 0 }; this.fx = []; this.fxTop = []; this.pings = []; this.beacons = []; this.marks = []; this.time = 0; this.fogV = -1; this.frame = 0;
+      this.pt = new R.Particles(sim.theme);   // debris, smoke and light (particles.js)
       this.trauma = 0;   // screen shake, 0..1: added by explosions, decays every frame. Cosmetic only, the sim never sees it.
       this.calm = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
       this.buildTerrain();
@@ -34,6 +35,12 @@
       const d = window.devicePixelRatio || 1;
       this.vw = window.innerWidth; this.vh = window.innerHeight; this.dpr = d;
       this.cv.width = Math.round(this.vw * d); this.cv.height = Math.round(this.vh * d);
+      // vignette: corners a little darker, drawn once per size and stamped over the battlefield each frame
+      const v = this.vig = document.createElement('canvas'); v.width = this.vw; v.height = this.vh;
+      const vg = v.getContext('2d'), cx = this.vw / 2, cy = (this.vh - 200) / 2, rr = Math.hypot(this.vw, this.vh) * 0.62;
+      const gr = vg.createRadialGradient(cx, cy, rr * 0.45, cx, cy, rr);
+      gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(0,0,0,.42)');
+      vg.fillStyle = gr; vg.fillRect(0, 0, this.vw, this.vh);
       this.clampCam();
     }
     clampCam() {
@@ -172,16 +179,24 @@
       const s = this.sim, me = s.players[this.me];
       const seen = (x, y) => me.visible[(y | 0) * s.W + (x | 0)] === 1;
       switch (ev.type) {
-        case 'bullet': if (seen(ev.x, ev.y) || seen(ev.tx, ev.ty)) { this.fx.push({ k: 'tracer', x: ev.x, y: ev.y, tx: ev.tx, ty: ev.ty, t: 0, life: 0.09 }); this.sfx('shot', ev.x, ev.y, 250); } break;
-        case 'beam': if (seen(ev.x, ev.y) || seen(ev.tx, ev.ty)) { this.fx.push({ k: 'beam', x: ev.x, y: ev.y, tx: ev.tx, ty: ev.ty, t: 0, life: 0.3 }); } break;
+        case 'bullet': if (seen(ev.x, ev.y) || seen(ev.tx, ev.ty)) { this.fx.push({ k: 'tracer', x: ev.x, y: ev.y, tx: ev.tx, ty: ev.ty, t: 0, life: 0.09 }); this.sfx('shot', ev.x, ev.y, 250);
+          if (this.onScreen(ev.x, ev.y)) { this.pt.light(ev.x * T, ev.y * T, 26, R.LIGHT.flash, 0.45, 0.06); if (Math.random() < 0.45) this.pt.sparks(ev.tx * T, ev.ty * T, 2, 110); } } break;
+        case 'beam': if (seen(ev.x, ev.y) || seen(ev.tx, ev.ty)) { this.fx.push({ k: 'beam', x: ev.x, y: ev.y, tx: ev.tx, ty: ev.ty, t: 0, life: 0.3 });
+          this.pt.light(ev.tx * T, ev.ty * T, 46, R.LIGHT.cyan, 0.7, 0.3); this.pt.sparks(ev.tx * T, ev.ty * T, 4, 140); } break;
         case 'fire':
           if (seen(ev.x, ev.y)) {
             if (ev.look === 'flame') { this.sfx('flame', ev.x, ev.y); break; }
             this.fx.push({ k: 'flash', x: ev.x, y: ev.y, t: 0, life: 0.1 }); this.sfx(ev.dtype === 'rocket' ? 'rocket' : ev.dtype === 'explosive' ? 'arty' : 'cannon', ev.x, ev.y);
+            if (this.onScreen(ev.x, ev.y)) {   // muzzle blast: a flash of light and a puff of gun smoke
+              const big = ev.dtype !== 'rocket';
+              this.pt.light(ev.x * T, ev.y * T, big ? 70 : 44, R.LIGHT.flash, 0.75, 0.12);
+              this.pt.smoke(ev.x * T, ev.y * T, big ? 3 : 1, big ? 8 : 6, 120, 1.1);
+            }
           }
           break;
-        case 'boom': if (ev.look === 'flame') { if (seen(ev.x, ev.y)) this.fx.push({ k: 'burn', x: ev.x, y: ev.y, size: ev.size, t: 0, life: 0.6 }); break; }
-          if (seen(ev.x, ev.y)) { this.fx.push({ k: 'boom', x: ev.x, y: ev.y, size: ev.size, t: 0, life: 0.35 }); if (ev.size > 0.5) { this.scorch(ev.x, ev.y, ev.size * 0.6); this.sfx('boom', ev.x, ev.y, 600); this.shake(ev.x, ev.y, 0.1 * ev.size); } } break;
+        case 'boom': if (ev.look === 'flame') { if (seen(ev.x, ev.y)) { this.fx.push({ k: 'burn', x: ev.x, y: ev.y, size: ev.size, t: 0, life: 0.6 }); this.pt.light(ev.x * T, ev.y * T, ev.size * T * 2 + 30, R.LIGHT.fire, 0.6, 0.5); if (Math.random() < 0.5) this.pt.embers(ev.x * T, ev.y * T, 2, ev.size * T * 0.4); } break; }
+          if (seen(ev.x, ev.y)) { this.fx.push({ k: 'boom', x: ev.x, y: ev.y, size: ev.size, t: 0, life: 0.35 });
+            if (this.onScreen(ev.x, ev.y)) { if (ev.size > 0.5) this.pt.explode(ev.x * T, ev.y * T, ev.size, T); else { this.pt.light(ev.x * T, ev.y * T, 40, R.LIGHT.flash, 0.55, 0.15); this.pt.smoke(ev.x * T, ev.y * T, 1, 6, 80, 0.9); this.pt.sparks(ev.x * T, ev.y * T, 3, 120); } } if (ev.size > 0.5) { this.scorch(ev.x, ev.y, ev.size * 0.6); this.sfx('boom', ev.x, ev.y, 600); this.shake(ev.x, ev.y, 0.1 * ev.size); } } break;
         case 'strike':      // superweapon inbound: everyone sees where it will land
           this.marks.push({ x: ev.x, y: ev.y, r: ev.radius, t: 0, life: R.STRIKE_WARN / R.TPS + 0.3, col: s.players[ev.owner].color });
           break;
@@ -191,6 +206,9 @@
           if (ev.look === 'beam') this.fxTop.push({ k: 'lance', x: ev.x, y: ev.y, t: 0, life: 0.7 });
           if (big) this.fxTop.push({ k: 'ring', x: ev.x, y: ev.y, size: ev.size * 1.6, t: 0, life: 0.9 });
           this.scorch(ev.x, ev.y, ev.size * (ev.look === 'flame' ? 0.5 : 0.9));
+          if (big) this.pt.nuke(ev.x * T, ev.y * T, ev.size, T);
+          else if (ev.look === 'flame') { this.pt.light(ev.x * T, ev.y * T, ev.size * T * 2.2, R.LIGHT.fire, 0.8, 0.9, true); this.pt.embers(ev.x * T, ev.y * T, 6, ev.size * T * 0.6, true); this.pt.smoke(ev.x * T, ev.y * T, 2, ev.size * T * 0.25, 45, 2.5, true); }
+          else this.pt.explode(ev.x * T, ev.y * T, ev.size * 0.6, T, false, true);
           this.sfx(big ? 'nuke' : ev.look === 'flame' ? 'flame' : 'boom', ev.x, ev.y, big ? 2500 : 1000);
           this.shake(ev.x, ev.y, big ? 0.95 : ev.look === 'flame' ? 0.08 : 0.28);
           break;
@@ -202,6 +220,10 @@
           if (seen(ev.x, ev.y)) {
             this.fx.push({ k: 'boom', x: ev.x, y: ev.y, size: ev.size, t: 0, life: ev.bld ? 0.8 : 0.5 });
             if (ev.bld || ev.size > 0.7) this.scorch(ev.x, ev.y, ev.size);
+            if (this.offBy(ev.x, ev.y) < 150) {
+              this.pt.explode(ev.x * T, ev.y * T, ev.size, T, ev.bld);
+              if (!ev.bld && ev.size > 0.85) this.pt.smoulder(ev.x * T, ev.y * T, ev.size * T * 0.35, 7);   // vehicle wreck smokes a while
+            }
             this.sfx(ev.bld ? 'bigboom' : ev.size > 0.7 ? 'boom' : 'die', ev.x, ev.y, ev.bld ? 900 : 400);
             if (ev.bld) this.shake(ev.x, ev.y, 0.4); else if (ev.size > 0.7) this.shake(ev.x, ev.y, 0.12);
           }
@@ -523,6 +545,7 @@
         g.fillStyle = '#ffd27a';
         for (let k = 0; k < 2; k++) { const u = (t * 0.9 + sp.ph * 2 + k * 0.5) % 1; g.globalAlpha = 1 - u; g.fillRect(sp.x + Math.sin(sp.ph + k * 3 + u * 5) * size * 0.6, sp.y - size - u * size * 2.5, 2, 2); }
         g.globalAlpha = 1;
+        this.pt.light(sp.x, sp.y - size * 0.6, size * 4.5, R.LIGHT.fire, 0.42 + 0.12 * Math.sin(t * 13 + sp.ph * 3));   // the fire lights its surroundings
       }
     }
     flag(g, x, y, col) {
@@ -631,13 +654,22 @@
         }
       }
       units.sort((a, b) => (a.def.air | 0) - (b.def.air | 0));   // aircraft on top
-      for (const u of units) this.drawUnit(g, u, u._x, u._y, s.players[u.owner]);
+      for (const u of units) {
+        this.drawUnit(g, u, u._x, u._y, s.players[u.owner]);
+        // ground vehicles on the move kick up dust behind them
+        if (u.def.veh && !u.def.air && (u.x !== u.px || u.y !== u.py) && Math.random() < dt * 14) {
+          const a = Math.atan2(u.y - u.py, u.x - u.px), back = u.def.r * T;
+          this.pt.dust(u._x - Math.cos(a) * back, u._y - Math.sin(a) * back + 3, 5 + u.def.r * 8);
+        }
+      }
       for (const b of blds) if (b.owner === this.me || vis(b.x, b.y)) this.drawFire(g, b);
 
       for (const p of s.proj) {
         if (p.delay > 0 || !vis(p.x, p.y)) continue;
         const x = (p.px + (p.x - p.px) * alpha) * T, y = (p.py + (p.y - p.py) * alpha) * T, a = Math.atan2(p.ty - p.y, p.tx - p.x);
         g.save(); g.translate(x, y); g.rotate(a);
+        if (p.look === 'flame') this.pt.light(x, y, 54, R.LIGHT.fire, 0.55);
+        else if (p.look === 'rocket') { this.pt.light(x, y, 30, R.LIGHT.flash, 0.5); if (Math.random() < dt * 30) this.pt.smoke(x - Math.cos(a) * 12, y - Math.sin(a) * 12, 1, 4, 150, 0.8, false, 6); }
         if (p.look === 'flame') {
           const fl = 0.75 + 0.25 * Math.sin(this.time * 40 + p.x * 9);
           g.fillStyle = 'rgba(216,53,28,.75)'; g.beginPath(); g.ellipse(-4, 0, 13 * fl, 6.5, 0, 0, 7); g.fill();
@@ -652,6 +684,9 @@
 
       // effects seen only where you have vision; superweapon blasts are drawn later, above the fog
       this.drawFx(g, this.fx, dt);
+      this.pt.update(dt);
+      this.pt.draw(g);
+      this.pt.drawLights(g, dt, false);
       let n = 0;
 
       // fog of war
@@ -707,6 +742,8 @@
         if (d.range) { g.strokeStyle = 'rgba(255,255,255,.35)'; g.lineWidth = 1; g.beginPath(); g.arc((gh.tx + d.w / 2) * T, (gh.ty + d.h / 2) * T, d.range * T, 0, 7); g.stroke(); }
       }
       this.drawFx(g, this.fxTop, dt);             // superweapon blasts: everyone sees them, fog or not
+      this.pt.drawTop(g);
+      this.pt.drawLights(g, dt, true);
       n = 0;
       for (const m of this.marks) {               // superweapon target: closing reticle and countdown
         m.t += dt; if (m.t >= m.life) continue; this.marks[n++] = m;
@@ -745,6 +782,7 @@
       this.pings.length = n;
 
       g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+      if (this.pt.on) g.drawImage(this.vig, 0, 0);
       if (ui.box) {
         const b = ui.box;
         g.fillStyle = 'rgba(109,255,138,.12)'; g.strokeStyle = '#6dff8a'; g.lineWidth = 1;

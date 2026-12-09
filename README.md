@@ -62,6 +62,8 @@ Run exactly one instance. Rooms live in that process's memory, so two instances 
 
 Battle sounds are placed in stereo by where they happen on screen, and sounds just off screen are quieter and muffled. Big explosions shake the camera; the shake is off if your system is set to reduce motion.
 
+Explosions throw debris, sparks and smoke; fires and muzzle flashes light up their surroundings; vehicles kick up dust and wrecks smoulder. On a slower computer, open the menu (`P`) and set **Effects: Low** to turn particles and lighting off.
+
 Each faction's troops have a personality. They react to promotions, superweapons, idle Workers, running out of cash, oil or food, and to being clicked too many times. Every line is in `js/voice-lines.js`; edit it to change what they say.
 
 ## Controls

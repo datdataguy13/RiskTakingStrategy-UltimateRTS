@@ -158,6 +158,10 @@
   $('save').addEventListener('click', () => { if (replay) download(replay); });
   $('quit').addEventListener('click', toMenu);
   $('resume').addEventListener('click', () => game.togglePause());
+  // particles and glow are the heaviest drawing; 'Low' turns them off for slower computers
+  const fxLabel = () => { $('fxq').textContent = 'Effects: ' + (R.FX.level === 'high' ? 'High' : 'Low'); };
+  fxLabel();
+  $('fxq').addEventListener('click', () => { R.FX.toggle(); fxLabel(); });
   $('btn-pause').addEventListener('click', () => game.togglePause());
 
   // ----- multiplayer lobby -----
