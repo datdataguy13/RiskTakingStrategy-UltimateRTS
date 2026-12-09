@@ -58,6 +58,12 @@ Run exactly one instance. Rooms live in that process's memory, so two instances 
 | People's Vanguard | Mortar Team | Mass Mobilization: units train 25% faster | Rocket Storm: 24 rockets over a wide area |
 | Jade Dragon Republic | Gatling Tank | Human Wave: massed bonus +45% | Firestorm: burns an area for eight seconds |
 
+## Sound and voices
+
+Battle sounds are placed in stereo by where they happen on screen, and sounds just off screen are quieter and muffled. Big explosions shake the camera; the shake is off if your system is set to reduce motion.
+
+Each faction's troops have a personality. They react to promotions, superweapons, idle Workers, running out of cash, oil or food, and to being clicked too many times. Every line is in `js/voice-lines.js`; edit it to change what they say.
+
 ## Controls
 
 | Action | Input |

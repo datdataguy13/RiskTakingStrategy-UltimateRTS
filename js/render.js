@@ -21,6 +21,8 @@
       this.mm = mm; this.mg = mm.getContext('2d');
       this.sim = sim; this.me = me;
       this.cam = { x: 0, y: 0 }; this.fx = []; this.fxTop = []; this.pings = []; this.beacons = []; this.marks = []; this.time = 0; this.fogV = -1; this.frame = 0;
+      this.trauma = 0;   // screen shake, 0..1: added by explosions, decays every frame. Cosmetic only, the sim never sees it.
+      this.calm = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
       this.buildTerrain();
       this.fogCv = document.createElement('canvas'); this.fogCv.width = sim.W; this.fogCv.height = sim.H;
       this.fogG = this.fogCv.getContext('2d'); this.fogImg = this.fogG.createImageData(sim.W, sim.H);
@@ -40,6 +42,26 @@
       c.y = Math.max(-44, Math.min(s.H * T - this.vh + 244, c.y));
     }
     center(x, y) { this.cam.x = x * T - this.vw / 2; this.cam.y = y * T - (this.vh - 200) / 2; this.clampCam(); }
+    // how far (px) a world point is outside the view; 0 when on screen
+    offBy(x, y) {
+      const sx = x * T - this.cam.x, sy = y * T - this.cam.y;
+      const dx = sx < 0 ? -sx : sx > this.vw ? sx - this.vw : 0, dy = sy < 0 ? -sy : sy > this.vh ? sy - this.vh : 0;
+      return Math.hypot(dx, dy);
+    }
+    // a battlefield sound at a world point: panned by screen position, quieter and muffled the farther off screen it is
+    sfx(n, x, y, reach) {
+      reach = reach || 450;
+      const d = this.offBy(x, y);
+      if (d > reach) return;
+      const sx = x * T - this.cam.x, pan = Math.max(-1, Math.min(1, sx / this.vw * 2 - 1)) * 0.7;
+      R.Snd.play(n, { pan, vol: d ? 0.75 * (1 - d / reach) : 1, muffle: d > 0 });
+    }
+    // shake the camera; amt 0..1, fading with distance from the view
+    shake(x, y, amt) {
+      if (this.calm) return;
+      const d = this.offBy(x, y);
+      if (d < 700) this.trauma = Math.min(1, this.trauma + amt * (1 - d / 700));
+    }
     onScreen(x, y, m) {
       const c = this.cam; m = m || 64;
       return x * T > c.x - m && x * T < c.x + this.vw + m && y * T > c.y - m && y * T < c.y + this.vh + m;
@@ -150,16 +172,16 @@
       const s = this.sim, me = s.players[this.me];
       const seen = (x, y) => me.visible[(y | 0) * s.W + (x | 0)] === 1;
       switch (ev.type) {
-        case 'bullet': if (seen(ev.x, ev.y) || seen(ev.tx, ev.ty)) { this.fx.push({ k: 'tracer', x: ev.x, y: ev.y, tx: ev.tx, ty: ev.ty, t: 0, life: 0.09 }); if (this.onScreen(ev.x, ev.y)) R.Snd.play('shot'); } break;
+        case 'bullet': if (seen(ev.x, ev.y) || seen(ev.tx, ev.ty)) { this.fx.push({ k: 'tracer', x: ev.x, y: ev.y, tx: ev.tx, ty: ev.ty, t: 0, life: 0.09 }); this.sfx('shot', ev.x, ev.y, 250); } break;
         case 'beam': if (seen(ev.x, ev.y) || seen(ev.tx, ev.ty)) { this.fx.push({ k: 'beam', x: ev.x, y: ev.y, tx: ev.tx, ty: ev.ty, t: 0, life: 0.3 }); } break;
         case 'fire':
           if (seen(ev.x, ev.y)) {
-            if (ev.look === 'flame') { if (this.onScreen(ev.x, ev.y)) R.Snd.play('flame'); break; }
-            this.fx.push({ k: 'flash', x: ev.x, y: ev.y, t: 0, life: 0.1 }); if (this.onScreen(ev.x, ev.y)) R.Snd.play(ev.dtype === 'rocket' ? 'rocket' : ev.dtype === 'explosive' ? 'arty' : 'cannon');
+            if (ev.look === 'flame') { this.sfx('flame', ev.x, ev.y); break; }
+            this.fx.push({ k: 'flash', x: ev.x, y: ev.y, t: 0, life: 0.1 }); this.sfx(ev.dtype === 'rocket' ? 'rocket' : ev.dtype === 'explosive' ? 'arty' : 'cannon', ev.x, ev.y);
           }
           break;
         case 'boom': if (ev.look === 'flame') { if (seen(ev.x, ev.y)) this.fx.push({ k: 'burn', x: ev.x, y: ev.y, size: ev.size, t: 0, life: 0.6 }); break; }
-          if (seen(ev.x, ev.y)) { this.fx.push({ k: 'boom', x: ev.x, y: ev.y, size: ev.size, t: 0, life: 0.35 }); if (ev.size > 0.5) { this.scorch(ev.x, ev.y, ev.size * 0.6); if (this.onScreen(ev.x, ev.y)) R.Snd.play('boom'); } } break;
+          if (seen(ev.x, ev.y)) { this.fx.push({ k: 'boom', x: ev.x, y: ev.y, size: ev.size, t: 0, life: 0.35 }); if (ev.size > 0.5) { this.scorch(ev.x, ev.y, ev.size * 0.6); this.sfx('boom', ev.x, ev.y, 600); this.shake(ev.x, ev.y, 0.1 * ev.size); } } break;
         case 'strike':      // superweapon inbound: everyone sees where it will land
           this.marks.push({ x: ev.x, y: ev.y, r: ev.radius, t: 0, life: R.STRIKE_WARN / R.TPS + 0.3, col: s.players[ev.owner].color });
           break;
@@ -169,7 +191,8 @@
           if (ev.look === 'beam') this.fxTop.push({ k: 'lance', x: ev.x, y: ev.y, t: 0, life: 0.7 });
           if (big) this.fxTop.push({ k: 'ring', x: ev.x, y: ev.y, size: ev.size * 1.6, t: 0, life: 0.9 });
           this.scorch(ev.x, ev.y, ev.size * (ev.look === 'flame' ? 0.5 : 0.9));
-          if (this.onScreen(ev.x, ev.y, 400)) R.Snd.play(big ? 'nuke' : ev.look === 'flame' ? 'flame' : 'boom');
+          this.sfx(big ? 'nuke' : ev.look === 'flame' ? 'flame' : 'boom', ev.x, ev.y, big ? 2500 : 1000);
+          this.shake(ev.x, ev.y, big ? 0.95 : ev.look === 'flame' ? 0.08 : 0.28);
           break;
         }
         case 'promote':
@@ -179,7 +202,8 @@
           if (seen(ev.x, ev.y)) {
             this.fx.push({ k: 'boom', x: ev.x, y: ev.y, size: ev.size, t: 0, life: ev.bld ? 0.8 : 0.5 });
             if (ev.bld || ev.size > 0.7) this.scorch(ev.x, ev.y, ev.size);
-            if (this.onScreen(ev.x, ev.y)) R.Snd.play(ev.bld ? 'bigboom' : ev.size > 0.7 ? 'boom' : 'die');
+            this.sfx(ev.bld ? 'bigboom' : ev.size > 0.7 ? 'boom' : 'die', ev.x, ev.y, ev.bld ? 900 : 400);
+            if (ev.bld) this.shake(ev.x, ev.y, 0.4); else if (ev.size > 0.7) this.shake(ev.x, ev.y, 0.12);
           }
           break;
       }
@@ -556,7 +580,14 @@
     draw(alpha, ui, dt) {
       const g = this.g, s = this.sim, me = s.players[this.me], W = s.W, cam = this.cam;
       this.time += dt; this.frame++;
-      const cx = Math.round(cam.x), cy = Math.round(cam.y);
+      // shake: offset grows with trauma squared, so small hits barely nudge and superweapons rattle the screen
+      let sx = 0, sy = 0;
+      if (this.trauma > 0) {
+        const a = this.trauma * this.trauma * 16, t = this.time;
+        sx = a * (Math.sin(t * 71) * 0.6 + Math.sin(t * 113 + 1.3) * 0.4); sy = a * (Math.sin(t * 89 + 2.1) * 0.6 + Math.sin(t * 127) * 0.4);
+        this.trauma = Math.max(0, this.trauma - dt * 1.5);
+      }
+      const cx = Math.round(cam.x + sx), cy = Math.round(cam.y + sy);
       g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
       g.fillStyle = '#000'; g.fillRect(0, 0, this.vw, this.vh);
       g.translate(-cx, -cy);

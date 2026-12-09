@@ -28,6 +28,7 @@
     this.rend = new R.Renderer(cv, mm, sim, this.me);
     this.sel = []; this.groups = {}; this.mode = null; this.box = null; this.alert = null; this.lastAlertTick = -999;
     this.paused = false; this.over = false; this.acc = 0; this.cardKey = ''; this.keys = {}; this.hudTick = 5; this.outSeen = false;
+    this.spam = { key: '', at: 0, n: 0 }; this.quipAt = {}; this.idleRuns = 0; this.idleCheck = 0;
     for (let i = 0; i < (o.ff || 0) && !o.net && sim.winner < 0; i++) { localTick(); sim.events.length = 0; }
     this.rend.center(sim.players[this.me].home.x, sim.players[this.me].home.y + 1.5);
     $('pause').classList.add('hidden');
@@ -60,6 +61,34 @@
     return { v: 1, date: Date.now(), seed: o.seed, theme: this.sim.theme, players: o.players.map(p => ({ faction: p.faction, team: p.team, ai: p.ai || null, name: p.name || '' })),
       me: this.me, ticks: this.sim.tick, winner: this.sim.winner, log: this.log };
   };
+  // ----- troop chatter (voice-lines.js) -----
+  // a faction joke about something that just happened; each group has its own cooldown in seconds
+  game.quip = function (group, cool) {
+    if (this.watching()) return false;
+    const now = performance.now();
+    if (now - (this.quipAt[group] || -1e9) < (cool || 20) * 1000) return false;
+    if (!Snd.ack(this.sim.players[this.me].faction, group, 'quip')) return false;
+    this.quipAt[group] = now; return true;
+  };
+  // selecting armed units: the usual acknowledgement, unless you keep clicking the same ones, which they start to resent
+  game.selectAck = function (ids) {
+    const s = this.sim, fac = s.players[this.me].faction, now = performance.now(), key = ids.slice().sort((a, b) => a - b).join(',');
+    const sp = this.spam;
+    if (key !== sp.key || now - sp.at > 2500) { sp.key = key; sp.n = 0; }
+    sp.at = now; sp.n++;
+    if (sp.n < 3) Snd.ack(fac, 'select');
+    else if (Snd.line(fac, 'annoyed', sp.n - 3)) { /* advanced */ } else sp.n--;   // still talking: same line next click
+  };
+  // Workers standing around for a while get a nag (checked every 5 s; three idle checks in a row, then 90 s quiet)
+  function idleCheck() {
+    const s = game.sim;
+    if (s.tick < game.idleCheck) return;
+    game.idleCheck = s.tick + 5 * R.TPS;
+    const n = s.ents.filter(u => u.kind === 'unit' && u.owner === game.me && !u.dead && u.type === 'worker' && u.order.type === 'idle').length;
+    game.idleRuns = n ? game.idleRuns + 1 : 0;
+    if (game.idleRuns >= 3 && game.quip('idle', 90)) game.say(n === 1 ? '1 Worker is idle' : `${n} Workers are idle`, true);
+  }
+
   game.pname = function (i) { const p = this.sim.players[i]; return p.label || p.name; };
   game.watching = function () { return !!this.replay || !this.sim.players[this.me].alive; };   // no orders: a replay, or you are out
   // look at the match from another player's side (replays)
@@ -284,7 +313,7 @@
       if (us.length) {
         const ids = us.map(u => u.id);
         game.sel = e.shiftKey ? Array.from(new Set(game.ownUnits().map(u => u.id).concat(ids))) : ids;
-        if (us.some(u => u.def.dmg)) Snd.ack(s.players[game.me].faction, 'select');
+        if (us.some(u => u.def.dmg)) game.selectAck(ids);
       }
     } else {
       const w = game.world(), t = game.pick(w.x, w.y);
@@ -293,7 +322,10 @@
         const cur = game.ownUnits().map(u => u.id), i = cur.indexOf(t.id);
         if (i >= 0) cur.splice(i, 1); else cur.push(t.id);
         game.sel = cur;
-      } else game.sel = [t.id];
+      } else {
+        game.sel = [t.id];
+        if (t.owner === game.me && t.kind === 'unit' && t.def.dmg && !game.watching()) game.selectAck([t.id]);
+      }
     }
   });
   cv.addEventListener('dblclick', () => {
@@ -471,7 +503,13 @@
   function events() {
     const s = game.sim;
     for (const ev of s.events) {
-      if (ev.type === 'msg') { if (ev.player === game.me) { game.say(ev.text, true); if (/cash|oil/.test(ev.text)) Snd.say('Insufficient funds.', 'eva'); } }
+      if (ev.type === 'msg') {
+        if (ev.player === game.me) {
+          game.say(ev.text, true);
+          const short = /oil/.test(ev.text) ? 'dry' : /cash/.test(ev.text) ? 'broke' : /food/.test(ev.text) ? 'hungry' : null;
+          if (short && !game.quip(short, 25) && short !== 'hungry') Snd.say('Insufficient funds.', 'eva');
+        }
+      }
       else if (ev.type === 'placed') { if (ev.owner === game.me) Snd.play('place'); }
       else if (ev.type === 'built') {
         if (ev.owner === game.me) { game.say(ev.name + ' complete'); Snd.play('done'); Snd.say('Construction complete.', 'eva'); }
@@ -485,15 +523,20 @@
         const foe = s.hostile(game.me, ev.owner);
         game.say(`${ev.name} launched by ${game.pname(ev.owner)}!` + (foe ? ' (Space to jump there)' : ''), foe);
         Snd.play('siren'); Snd.say(foe ? 'Warning. Superweapon launch detected.' : 'Superweapon launched.', 'eva');
+        if (ev.owner === game.me) game.quip('launch', 5); else if (foe) game.quip('incoming', 5);
         if (foe) game.alert = { x: ev.x, y: ev.y, t: 6 };
         game.rend.onEvent(ev);
       }
       else if (ev.type === 'out') {
         if (s.winner < 0 && s.players.length > 2) game.say(`${game.pname(ev.player)} has been eliminated`, ev.player === game.me || !s.hostile(game.me, ev.player));
       }
-      else game.rend.onEvent(ev);
+      else {
+        if (ev.type === 'promote' && ev.owner === game.me) game.quip('promote', 8);
+        game.rend.onEvent(ev);
+      }
     }
     s.events.length = 0;
+    idleCheck();
     const la = s.players[game.me].lastAttack;
     if (la && la.tick === s.tick) {
       if (s.tick - game.lastAlertTick > 240 && !game.rend.onScreen(la.x, la.y, 0)) {

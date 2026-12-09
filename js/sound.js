@@ -5,7 +5,7 @@
   const R = window.RTS;
 
   const Snd = R.Snd = {
-    ctx: null, out: null, buf: null, level: 2, last: {}, lastVoice: 0, lastLine: '',   // level: 2 all, 1 effects only, 0 mute
+    ctx: null, out: null, bus: null, pv: 1, buf: null, level: 2, last: {}, lastVoice: 0, lastLine: '', lastKind: '', picked: {},   // level: 2 all, 1 effects only, 0 mute
     init() {
       if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume(); return; }
       try {
@@ -19,25 +19,38 @@
     },
     // oscillator sweep
     tone(f1, f2, dur, type, vol, delay) {
-      const c = this.ctx, t = c.currentTime + (delay || 0), o = c.createOscillator(), g = c.createGain();
-      o.type = type; o.frequency.setValueAtTime(f1, t); o.frequency.exponentialRampToValueAtTime(Math.max(20, f2), t + dur);
+      const c = this.ctx, t = c.currentTime + (delay || 0), o = c.createOscillator(), g = c.createGain(), k = this.pv;
+      o.type = type; o.frequency.setValueAtTime(f1 * k, t); o.frequency.exponentialRampToValueAtTime(Math.max(20, f2 * k), t + dur);
       g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
-      o.connect(g); g.connect(this.out); o.start(t); o.stop(t + dur + 0.02);
+      o.connect(g); g.connect(this.bus || this.out); o.start(t); o.stop(t + dur + 0.02);
     },
     // filtered noise burst with a filter sweep
     noise(dur, vol, ftype, f1, f2, delay, q) {
-      const c = this.ctx, t = c.currentTime + (delay || 0), s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain();
+      const c = this.ctx, t = c.currentTime + (delay || 0), s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(), k = this.pv;
       s.buffer = this.buf; s.loop = true;
-      f.type = ftype; f.Q.value = q || 0.8; f.frequency.setValueAtTime(f1, t); f.frequency.exponentialRampToValueAtTime(Math.max(30, f2), t + dur);
+      f.type = ftype; f.Q.value = q || 0.8; f.frequency.setValueAtTime(f1 * k, t); f.frequency.exponentialRampToValueAtTime(Math.max(30, f2 * k), t + dur);
       g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
-      s.connect(f); f.connect(g); g.connect(this.out); s.start(t, Math.random() * 0.5); s.stop(t + dur + 0.02);
+      s.connect(f); f.connect(g); g.connect(this.bus || this.out); s.start(t, Math.random() * 0.5); s.stop(t + dur + 0.02);
     },
-    play(n) {
+    // n: effect name. pos (optional, from the renderer): { pan -1..1, vol 0..1, muffle } places a battlefield sound
+    // in stereo and dulls it when it happens off screen. World sounds also vary in pitch so volleys do not sound cloned.
+    play(n, pos) {
       const c = this.ctx;
       if (!c || !this.level || c.state !== 'running') return;
       const now = c.currentTime, gap = n === 'shot' ? 0.045 : 0.09;
       if (now - (this.last[n] || -1) < gap) return;
       this.last[n] = now;
+      this.pv = pos ? 1 + (Math.random() - 0.5) * 0.18 : 1;
+      if (pos) {
+        const v = c.createGain(); v.gain.value = pos.vol == null ? 1 : pos.vol;
+        let tail = v;
+        if (pos.muffle) { const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 900; v.connect(f); tail = f; }
+        if (c.createStereoPanner) { const p = c.createStereoPanner(); p.pan.value = Math.max(-1, Math.min(1, pos.pan || 0)); tail.connect(p); tail = p; }
+        tail.connect(this.out); this.bus = v;
+      }
+      try { this.sfx(n); } finally { this.bus = null; this.pv = 1; }
+    },
+    sfx(n) {
       switch (n) {
         case 'shot': this.noise(0.07, 0.22, 'bandpass', 2400, 900, 0, 1.2); this.tone(260, 90, 0.05, 'square', 0.05); break;
         case 'cannon': this.noise(0.28, 0.5, 'lowpass', 1400, 140); this.tone(130, 38, 0.28, 'sine', 0.55); break;
@@ -59,26 +72,44 @@
         case 'nuke': this.noise(2.4, 0.9, 'lowpass', 2600, 35); this.tone(60, 20, 2.0, 'sine', 0.9); this.noise(0.9, 0.3, 'bandpass', 700, 150, 0.2); break;
       }
     },
-    // Spoken line. kind 'ack' = unit chatter (dropped if someone is already talking), 'eva' = announcer (takes priority).
+    // Spoken line. Returns true if it will be spoken.
+    // kind 'ack' = unit chatter (dropped if anyone is talking), 'eva' = announcer (interrupts),
+    // 'quip' = a joke tied to an event: interrupts unit chatter, waits for the announcer, never talks over another quip.
     say(text, kind, pitch, rate) {
       const ss = window.speechSynthesis;
-      if (this.level < 2 || !ss || !text) return;
-      const now = performance.now();
-      if (kind === 'ack') { if (ss.speaking || now - this.lastVoice < 1400) return; }
-      else { if (text === this.lastLine && now - this.lastVoice < 4000) return; ss.cancel(); }
-      this.lastVoice = now; this.lastLine = text;
+      if (this.level < 2 || !ss || !text) return false;
+      const now = performance.now(), busy = ss.speaking || ss.pending;
+      if (kind === 'ack') { if (busy || now - this.lastVoice < 1400) return false; }
+      else if (kind === 'quip') {
+        if (busy && this.lastKind === 'quip') return false;
+        if (busy && this.lastKind === 'eva') { if (ss.pending) return false; }   // queue behind the announcer
+        else ss.cancel();
+      }
+      else { if (text === this.lastLine && now - this.lastVoice < 4000) return false; ss.cancel(); }
+      this.lastVoice = now; this.lastLine = text; this.lastKind = kind;
       const u = new SpeechSynthesisUtterance(text);
       if (!this.voice) this.voice = ss.getVoices().find(v => /^en[-_]US/i.test(v.lang) && v.localService) || ss.getVoices().find(v => /^en/i.test(v.lang)) || null;
       if (this.voice) u.voice = this.voice;
       u.pitch = pitch || 1; u.rate = rate || 1.1; u.volume = kind === 'ack' ? 0.7 : 0.9;
       ss.speak(u);
+      return true;
     },
-    // a random line from a list, spoken in a faction's voice
-    ack(faction, group) {
-      const v = (R.FACTIONS[faction] || {}).voice;
-      if (!v || !v[group]) return;
-      const lines = v[group];
-      this.say(lines[(Math.random() * lines.length) | 0], 'ack', v.pitch, v.rate);
+    // a random line from a list, spoken in a faction's voice (never the same line twice in a row)
+    ack(faction, group, kind) {
+      const v = (R.FACTIONS[faction] || {}).voice, lines = v && v[group];
+      if (!lines || !lines.length) return false;
+      const key = faction + ':' + group;
+      let i = (Math.random() * lines.length) | 0;
+      if (lines.length > 1 && i === this.picked[key]) i = (i + 1) % lines.length;
+      const ok = this.say(lines[i], kind || 'ack', v.pitch, v.rate);
+      if (ok) this.picked[key] = i;
+      return ok;
+    },
+    // the n-th line of a group, for jokes that escalate (clicking the same unit over and over)
+    line(faction, group, n) {
+      const v = (R.FACTIONS[faction] || {}).voice, lines = v && v[group];
+      if (!lines || !lines.length) return false;
+      return this.say(lines[Math.min(n, lines.length - 1)], 'quip', v.pitch, v.rate);
     },
     cycle() {
       this.level = (this.level + 2) % 3;
