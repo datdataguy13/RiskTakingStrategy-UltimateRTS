@@ -53,7 +53,7 @@ Each computer player picks a style at the start of a match, and the end screen t
 |---|---|
 | Balanced | builds a solid army and attacks once it outnumbers you |
 | Rusher | attacks early and often with small, infantry-heavy groups |
-| Turtle | fortifies with turrets and Mortar Bunkers, builds its economy, then attacks with one huge army |
+| Turtle | fortifies with manned turrets and Mortar Bunkers, builds its economy, then attacks with one huge army |
 | Raider | sends fast squads after your Workers, derricks and outposts |
 | Technologist | researches everything, fields elite units and races for the superweapon |
 
@@ -61,10 +61,11 @@ Difficulty sets how well it plays; style sets how. Every style also sends troops
 
 ## Research, veterans and superweapons
 
-- **Oil:** build a Derrick on an oil seep, then crew it: right-click it with Workers selected. Each Worker on the crew (up to 3) pumps 0.6 oil a second; an empty derrick pumps nothing. The Worker who builds a derrick stays on as its first crew.
+- **Oil:** build a Derrick on an oil seep, then crew it: select it and press **Add Worker** (`W`, or `Shift`+`W` to fill it), or right-click it with Workers selected. Each Worker on the crew (up to 3) pumps 0.6 oil a second; an empty derrick pumps nothing. The Worker who builds a derrick stays on as its first crew.
 - **Research:** select a Tech Lab to buy Weapons and Armor upgrades (two levels each, +10% per level) and your faction's doctrine.
 - **Worker specialists** (also at the Tech Lab, two levels each): Mineral Engineers, +20% ore per trip; Petroleum Engineers, +25% oil per derrick crew member; Architects, buildings go up 20% faster. Each level makes new Workers cost $5 more.
 - **Fortifications** (Tech Lab, two levels): Turrets and Mortar Bunkers get +30% health and +1 range per level.
+- **Manned turrets:** up to 3 armed infantry can go inside a Gun Turret (right-click it with them selected). Each fires its own weapon from it with 1 extra range. Select the turret and press `U` to unload; if it is destroyed, the men inside bail out hurt.
 - **Mortar Bunker:** a heavy defense (needs a War Factory). Its shells hurt everything near where they land, so it punishes a big crowded army. It cannot hit units right next to it, or aircraft, so pair it with Gun Turrets.
 - **Outposts:** neutral radio masts out on the map (the two empty corners in a duel, the middle of each edge with four players). Keep armed ground units inside the circle with no enemies there for 12 seconds to take one. Holding it pays $3 a second and shows you the area around it. Workers and aircraft cannot capture.
 - **Veterans:** a unit that destroys twice its own price in enemy assets becomes a Veteran (+15% damage, +10% health), and at five times, Elite (+30% damage, +20% health, heals itself). Chevrons mark them.
@@ -112,7 +113,8 @@ Each faction's troops have a personality. They react to promotions, superweapons
 | Airlift | build an Airfield and a transport; right-click the transport with infantry selected to board; `U`, then click to paradrop them |
 | Camera | arrow keys, screen edges, minimap |
 | Control groups | `Ctrl+1–9` to save, `1–9` to recall |
-| Crew a derrick | right-click your Oil Derrick with Workers selected |
+| Crew a derrick | right-click your Oil Derrick with Workers selected, or select it and press `W` |
+| Man a turret | right-click your Gun Turret with infantry selected; `U` with the turret selected unloads it |
 | Research | select a Tech Lab, pick an upgrade |
 | Superweapon | select it, `L`, then click the target |
 | Chat (multiplayer) | `Enter`; `Tab` switches allies / everyone |
@@ -131,7 +133,7 @@ node test/strike-test.js   # superweapons: building, charging, firing and damage
 node test/net-test.js      # two clients and a computer player through the real server stay in sync,
                            # through a drop, a rejoin and a rematch
 node test/econ-test.js     # derrick crews, worker specialists, start corners and map widening
-node test/ai-style-test.js # computer styles, outposts and the Mortar Bunker
+node test/ai-style-test.js # computer styles, outposts, the Mortar Bunker and manned turrets
 ```
 
 ## Roadmap

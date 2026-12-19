@@ -182,6 +182,13 @@
             (econ && spec ? `\nAfterwards each new ${p.defs.units.worker.name} costs $${R.WORKER_RAISE} more.` : '') });
       }
       items.push({ act: 'cancel', name: 'Cancel', key: 'x', cost: 'research', lock: !one.res, tip: 'Cancel the research in progress for a full refund.' });
+    } else if (one && one.owner === this.me && one.type === 'derrick' && one.built) {
+      const room = one.def.crew - one.crew.length, wn = p.defs.units.worker.name;
+      items.push({ act: 'addcrew', name: 'Add ' + wn, key: 'w', cost: room > 0 ? `crew ${one.crew.length} / ${one.def.crew}` : 'crew full', lock: room <= 0,
+        tip: `Sends your nearest mining ${wn} to pump this derrick. Each one adds ${+one.def.oilRate.toFixed(2)} oil / sec.\nShift: fill every empty post.\nYou can also right-click the derrick with ${wn}s selected.` });
+    } else if (one && one.owner === this.me && one.garrison && one.built) {
+      items.push({ act: 'unload', name: 'Unload', key: 'u', cost: `${one.garrison.length} / ${one.def.garrison} inside`, lock: !one.garrison.length,
+        tip: 'Everyone inside climbs out.\nTo man it, select infantry and right-click this turret.' });
     } else if (one && one.owner === this.me && one.type === 'silo' && one.built) {
       const left = Math.ceil((one.def.charge * TPS - one.charge) / TPS);
       items.push({ act: 'strike', name: 'Launch ' + p.strike.name, key: 'l', cost: left > 0 ? `charging ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : 'ready — then click', lock: left > 0, on: this.mode === 'strike',
@@ -229,7 +236,17 @@
       if (b && b.charge >= b.def.charge * TPS) this.mode = 'strike'; else this.say('Still charging', true);
     } else if (verb === 'cancel') {
       const b = this.single(); if (b) this.cmd({ type: 'cancel', building: b.id });
-    } else if (verb === 'amove') { if (this.ownUnits().length) this.mode = 'amove'; }
+    } else if (verb === 'addcrew') {
+      const d = this.single();
+      if (!d || d.type !== 'derrick') return;
+      const taken = new Set(s.ents.filter(u => u.order && u.order.type === 'pump' && u.order.b === d.id).map(u => u.id));
+      const pool = s.ents.filter(u => u.owner === this.me && u.type === 'worker' && !u.dead && !taken.has(u.id) && (u.order.type === 'gather' || u.order.type === 'idle'))
+        .sort((a, b) => Math.hypot(a.x - d.x, a.y - d.y) - Math.hypot(b.x - d.x, b.y - d.y));
+      const room = d.def.crew - taken.size, want = Math.min(pool.length, shift ? room : Math.min(1, room));   // taken: at their posts or walking there
+      if (want <= 0) return this.say(room <= 0 ? 'That derrick has a full crew on the way' : `No mining ${p.defs.units.worker.name}s to spare`, true);
+      this.cmd({ type: 'crew', ids: pool.slice(0, want).map(u => u.id), target: d.id }); this.rend.ping(d.x, d.y, '#c89bff');
+    } else if (verb === 'unload') { const b = this.single(); if (b) this.cmd({ type: 'unload', building: b.id }); }
+    else if (verb === 'amove') { if (this.ownUnits().length) this.mode = 'amove'; }
     else if (verb === 'repair' || verb === 'rally' || verb === 'drop') this.mode = verb;
     else if (verb === 'stop') this.cmd({ type: 'stop', ids: this.ownUnits().map(u => u.id) });
   };
@@ -243,6 +260,11 @@
       else if (t && t.owner === this.me && t.cargo && us.some(u => u.def.armor === 'inf')) {
         if (t.cargo.length >= t.def.cap) this.say('That transport is full', true);
         else { this.cmd({ type: 'load', ids, target: t.id }); this.rend.ping(t.x, t.y, '#7fd0ff'); }
+      }
+      else if (t && t.owner === this.me && t.garrison && t.built && us.some(u => u.def.armor === 'inf' && u.def.dmg)) {
+        const room = t.def.garrison - t.garrison.length, inf = us.filter(u => u.def.armor === 'inf' && u.def.dmg);
+        if (room <= 0) this.say(`That ${t.def.name} is fully manned`, true);
+        else { this.cmd({ type: 'garrison', ids: inf.slice(0, room).map(u => u.id), target: t.id }); this.rend.ping(t.x, t.y, '#7fd0ff'); if (inf.length > room) this.say(`Only ${room} more fit inside`); }
       }
       else if (t && this.fixable(t) && us.some(u => u.type === 'worker')) { this.cmd({ type: 'repair', ids, target: t.id }); this.rend.ping(t.x, t.y, '#ffd65a'); }
       else if (t && t.kind === 'ore' && us.some(u => u.type === 'worker')) { this.cmd({ type: 'gather', ids, target: t.id }); this.rend.ping(t.x, t.y, '#ffe27a'); }
@@ -490,6 +512,10 @@
           if (d.supply) h += `<p>Provides ${d.supply} food</p>`;
           if (d.splash && d.minRange) h += `<p>Damage ${d.dmg} in a ${d.splash}-tile blast · Range ${d.minRange}–${d.range} · cannot hit aircraft</p>`;
           else if (d.dmg) h += `<p>Damage ${d.dmg} · Range ${d.range}</p>`;
+          if (one.garrison) {
+            const c = {}; for (const v of one.garrison) c[v.type] = (c[v.type] || 0) + 1;
+            h += `<p>Manned by ${one.garrison.length} / ${d.garrison}</p>` + (one.garrison.length ? `<p class="queue">${Object.entries(c).map(([t, k]) => `<span><img src="${R.icon(p.faction, t, p.color)}" alt="">${esc(p.defs.units[t].name)} ×${k}</span>`).join('')}</p>` : '<p class="dim">Select infantry and right-click this turret to man it: each one adds its own fire.</p>');
+          }
           if (d.oilRate) {
             const n = one.crew.length;
             h += `<p>Crew ${n} / ${d.crew} · pumping ${+(d.oilRate * n).toFixed(2)} oil / sec</p>`;

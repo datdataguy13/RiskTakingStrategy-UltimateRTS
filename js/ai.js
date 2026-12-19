@@ -40,7 +40,7 @@
       } },
     turtle: { name: 'Turtle', desc: 'fortified its base, built up its economy, then came at you with one huge army.',
       tune(c) {
-        c.minTick = Math.round(c.minTick * 1.6); c.wave += 6; c.edge = 1.8; c.retreat = 0.45; c.workers += 4;
+        c.minTick = Math.round(c.minTick * 1.6); c.wave += 6; c.edge = 1.8; c.retreat = 0.45; c.workers += 4; c.man = true;
         c.econ = Math.max(c.econ + 2, 4); c.econOrder = ['mineral', 'fortify', 'petroleum', 'architects', 'fortify', 'mineral', 'petroleum'];
         c.order = c.order.filter(o => o[0] !== 'turret' && o[0] !== 'bunker');
         ins(c.order, 'factory', [['turret', 2], ['bunker', 1]]);
@@ -295,7 +295,7 @@
       for (const [k, set] of this.guards) { for (const id of set) if (!alive(id)) set.delete(id); if (!set.size) this.guards.delete(k); }
       const guarding = new Set();
       for (const set of this.guards.values()) for (const id of set) guarding.add(id);
-      const busy = u => this.squad.has(u.id) || this.raid.has(u.id) || guarding.has(u.id);
+      const busy = u => this.squad.has(u.id) || this.raid.has(u.id) || guarding.has(u.id) || u.order.type === 'man';
       let homeArmy = army.filter(u => !busy(u));
       if (threat && sim.tick - this.lastDefend >= 60) {
         // everyone at home, plus attackers and guards who are close by, turns to meet it
@@ -322,6 +322,20 @@
           }
           const go = [...set].map(id => sim.byId.get(id)).filter(u => u.order.type === 'idle' && !u.target && Math.hypot(u.x - po.x, u.y - po.y) > R.POST.radius - 1);
           if (go.length) this.cmd({ type: 'amove', ids: go.map(u => u.id), x: po.x, y: po.y + 2.5 });
+        }
+      }
+
+      // a Turtle puts infantry inside its turrets
+      if (cfg.man && !this.attacking) {
+        for (const t of blds) {
+          if (!t.garrison || !t.built) continue;
+          let room = t.def.garrison - t.garrison.length - army.filter(u => u.order.type === 'man' && u.order.b === t.id).length;
+          while (room-- > 0) {
+            let bi = -1, bd = 1e9;
+            homeArmy.forEach((u, i) => { if (u.def.armor !== 'inf' || !u.def.dmg) return; const d = Math.hypot(u.x - t.x, u.y - t.y); if (d < bd) { bd = d; bi = i; } });
+            if (bi < 0) break;
+            this.cmd({ type: 'garrison', ids: [homeArmy[bi].id], target: t.id }); homeArmy.splice(bi, 1);
+          }
         }
       }
 

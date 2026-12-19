@@ -10,7 +10,7 @@
   // Only + - * / here: unlike Math.cos, those give identical results in every browser, which lockstep multiplayer needs.
   R.DAY_SECS = 720;
   R.NIGHT_SIGHT = { unit: 0.35, building: 0.15 };     // sight lost at full night
-  R.REPLAY_V = 3;                                       // bump when a change makes older replays play back differently
+  R.REPLAY_V = 4;                                       // bump when a change makes older replays play back differently
   const ss = (a, b, x) => { const t = x <= a ? 0 : x >= b ? 1 : (x - a) / (b - a); return t * t * (3 - 2 * t); };
   // phase 0..1 through the day (0.5 is midnight); night 0..1; warm 0..1 is the orange of sunset and sunrise
   R.daylight = function (tick) {
@@ -104,8 +104,8 @@
     airfield: { name: 'Airfield', key: 'r', cash: 350, oil: 50, hp: 900, time: 24, w: 4, h: 2, sight: 7, req: 'factory',
       desc: 'Builds transport aircraft that airlift and paradrop infantry.' },
     turret: { name: 'Gun Turret', key: 'g', cash: 150, oil: 0, hp: 500, time: 12, w: 1, h: 1, sight: 8, req: 'barracks',
-      dmg: 18, dtype: 'shell', range: 6.5, cd: 0.7,
-      desc: 'Base defense. Engages anything in range, including drones.' },
+      dmg: 18, dtype: 'shell', range: 6.5, cd: 0.7, garrison: 3,
+      desc: 'Base defense. Engages anything in range, including drones. Up to 3 infantry can man it: right-click it with infantry selected. Each fires its own weapon from it, with 1 extra range.' },
     // splash defense: weak against one target, brutal against a crowd. Cannot hit what is right next to it, or aircraft.
     bunker: { name: 'Mortar Bunker', key: 'k', cash: 300, oil: 60, hp: 900, time: 22, w: 2, h: 2, sight: 9, req: 'factory',
       dmg: 38, dtype: 'explosive', splash: 1.7, range: 8.5, minRange: 2.5, noAir: 1, cd: 2.6,
@@ -216,6 +216,7 @@
   R.RANKS = ['', 'Veteran', 'Elite'];
   // Outposts: neutral sites out on the map. Stand armed ground units beside one, with no enemy there, to take it.
   // Holding one pays cash every second and lights up the area around it.
+  R.GARRISON_RANGE = 1;   // extra range for infantry firing from inside a turret
   R.POST = { radius: 3.5, capture: 12, cash: 3, sight: 8 };
   R.STRIKE_WARN = 80;   // ticks between a superweapon launch and its first blast
   R.MAX_PLAYERS = 4;

@@ -1,4 +1,4 @@
-// Computer styles, outposts and the Mortar Bunker.
+// Computer styles, outposts, the Mortar Bunker and manned turrets.
 // Usage: node test/ai-style-test.js
 require('../js/data.js');
 require('../js/sim.js');
@@ -66,6 +66,46 @@ const run = (sim, secs, ais) => { for (let i = 0; i < secs * TPS && sim.winner <
   ok(p0.defs.units.worker.cash === 50, 'Fortifications do not raise the Worker price');
 }
 
+// ----- manned turrets -----
+{
+  const make = () => {
+    const sim = new R.Sim({ seed: 8, players: [{ faction: 'liberty' }, { faction: 'bear' }] });
+    const hq = sim.ents.find(e => e.type === 'hq' && e.owner === 0);
+    const t = sim.addBuilding('turret', 0, hq.tx + 6, hq.ty + 1, true);
+    const dummy = () => { const f = sim.nearestFree(t.x + 5, t.y); const d = sim.addUnit('tank', 1, f.x, f.y); d.def = Object.assign({}, d.def, { dmg: 0, hp: 1e6 }); d.hp = d.maxHp = 1e6; d.order = { type: 'move', x: f.x, y: f.y, tries: 0 }; return d; };
+    return { sim, t, dummy };
+  };
+  const { sim, t, dummy } = make();
+  const rifles = [];
+  for (let k = 0; k < 4; k++) { const f = sim.nearestFree(t.x - 2 - k * 0.6, t.y + 1); rifles.push(sim.addUnit('rifle', 0, f.x, f.y)); }
+  sim.recalc(); const used0 = sim.players[0].used;
+  sim.command({ type: 'garrison', player: 0, ids: rifles.map(u => u.id), target: t.id });
+  run(sim, 8);
+  ok(t.garrison.length === 3, 'three infantry man a turret');
+  const out = rifles.filter(u => !u.dead);
+  ok(out.length === 1 && out[0].order.type === 'idle', 'the last to arrive is turned away');
+  sim.recalc();
+  ok(sim.players[0].used === used0, 'men inside still count against food');
+  // firepower against a tough target, without and with the crew
+  const shoot = (s2, tgt) => { const h0 = tgt.hp; run(s2, 10); return h0 - tgt.hp; };
+  const plain = make(), alone = shoot(plain.sim, plain.dummy());
+  const manned = shoot(sim, dummy());
+  ok(manned > alone * 1.3, `a manned turret hits harder (${Math.round(alone)} -> ${Math.round(manned)} damage on armor in 10s)`);
+  sim.command({ type: 'unload', player: 0, building: t.id });
+  run(sim, 1);
+  ok(!t.garrison.length && rifles.every(u => !u.dead && sim.byId.has(u.id)), 'Unload puts everyone back on the map');
+  sim.command({ type: 'garrison', player: 0, ids: rifles.slice(0, 2).map(u => u.id), target: t.id });
+  run(sim, 6);
+  const hp = rifles[0].hp;
+  sim.kill(t, 1); run(sim, 1);
+  ok(rifles.slice(0, 2).every(u => !u.dead && sim.byId.has(u.id)) && Math.abs(rifles[0].hp - hp / 2) < 1, 'when the turret falls the men inside bail out, hurt');
+  const sw = new R.Sim({ seed: 8, players: [{ faction: 'liberty' }, { faction: 'bear' }] });
+  const w = sw.ents.find(e => e.owner === 0 && e.type === 'worker'), hq2 = sw.ents.find(e => e.type === 'hq' && e.owner === 0);
+  const t2 = sw.addBuilding('turret', 0, hq2.tx + 6, hq2.ty + 1, true);
+  sw.command({ type: 'garrison', player: 0, ids: [w.id], target: t2.id }); run(sw, 4);
+  ok(!t2.garrison.length, 'Workers cannot man turrets');
+}
+
 // ----- styles -----
 {
   const sim = new R.Sim({ seed: 1, players: [{ faction: 'liberty', ai: true }, { faction: 'bear', ai: true }] });
@@ -79,16 +119,16 @@ const run = (sim, secs, ais) => { for (let i = 0; i < secs * TPS && sim.winner <
   for (const style of R.AI_STYLE_ORDER) {
     const sim2 = new R.Sim({ seed: 21, players: [{ faction: 'vanguard', ai: true }, { faction: 'dragon', ai: true }] });
     const ais = [new R.AI(sim2, 0, 'hard', style), new R.AI(sim2, 1, 'normal', 'balanced')];
-    let firstAttack = 0, raids = 0, postTicks = 0;
+    let firstAttack = 0, raids = 0, postTicks = 0, manned = 0;
     for (let i = 0; i < 20 * 60 * TPS && sim2.winner < 0; i++) {
       for (const a of ais) a.update();
       sim2.step(); sim2.events.length = 0;
       if (!firstAttack && ais[0].attacking) firstAttack = sim2.tick;
-      if (i % TPS === 0) { if (ais[0].raid.size) raids++; if (sim2.posts.some(po => po.holder === 0)) postTicks++; }
+      if (i % TPS === 0) { manned = Math.max(manned, sim2.ents.filter(e => e.owner === 0 && e.garrison).reduce((n, e) => n + e.garrison.length, 0)); if (ais[0].raid.size) raids++; if (sim2.posts.some(po => po.holder === 0)) postTicks++; }
     }
     const blds = t => sim2.ents.filter(e => e.owner === 0 && e.type === t).length;
     const p = sim2.players[0];
-    report[style] = { firstAttack, raids, postTicks, defenses: blds('turret') + blds('bunker'), research: Object.values(p.research).reduce((a, b) => a + b, 0), winner: sim2.winner, mins: sim2.tick / TPS / 60 };
+    report[style] = { manned, firstAttack, raids, postTicks, defenses: blds('turret') + blds('bunker'), research: Object.values(p.research).reduce((a, b) => a + b, 0), winner: sim2.winner, mins: sim2.tick / TPS / 60 };
     const r = report[style];
     console.log(`     ${style.padEnd(9)} first attack ${r.firstAttack ? (r.firstAttack / TPS / 60).toFixed(1) + ' min' : 'never'}, raiding ${r.raids}s, held an outpost ${r.postTicks}s, defenses ${r.defenses}, research levels ${r.research}, ` +
       (r.winner >= 0 ? `${r.winner === 0 ? 'won' : 'lost'} at ${r.mins.toFixed(1)} min` : 'no winner in 20 min'));
@@ -100,6 +140,7 @@ const run = (sim, secs, ais) => { for (let i = 0; i < secs * TPS && sim.winner <
   ok(R.AI_STYLE_ORDER.every(s => report[s].raids === 0 || s === 'raider'), 'only the Raider raids');
   ok(report.turtle.defenses >= 4, `the Turtle fortifies (${report.turtle.defenses} defenses)`);
   ok(Object.values(report).some(r => r.postTicks > 0), 'computer players take and hold outposts');
+  ok(report.turtle.manned > 0, `the Turtle mans its turrets (up to ${report.turtle.manned} inside)`);
 }
 
 console.log(fails ? `FAIL: ${fails} check(s)` : 'PASS: style, outpost and bunker checks');

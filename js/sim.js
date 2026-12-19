@@ -235,6 +235,7 @@
         if (s) { s.covered = true; b.seep = s.id; }
         b.crew = [];         // ids of the Workers pumping it, in arrival order
       }
+      if (d.garrison) b.garrison = [];   // infantry inside, off the map like transport passengers
       this.setBlock(tx, ty, d.w, d.h, 1);
       this.ents.push(b); this.byId.set(b.id, b); this.dirty = true;
       return b;
@@ -459,6 +460,18 @@
           if (rest.length) this.orderMove(rest, t.x, t.y + 1.6, 'move');
           break;
         }
+        case 'garrison': { // armed infantry man a turret
+          const t = this.byId.get(c.target);
+          if (!t || t.owner !== c.player || !t.garrison || !t.built) return;
+          for (const u of this.own(c.ids, c.player)) if (u.def.armor === 'inf' && u.def.dmg) { u.order = { type: 'man', b: t.id }; u.path = null; u.target = 0; u.repath = 0; }
+          break;
+        }
+        case 'unload': {   // everyone out of a turret
+          const t = this.byId.get(c.building);
+          if (!t || t.owner !== c.player || !t.garrison) return;
+          this.unman(t, 1);
+          break;
+        }
         case 'crew': {     // Workers go and pump a derrick
           const t = this.byId.get(c.target);
           if (!t || t.owner !== c.player || t.type !== 'derrick') return;
@@ -585,7 +598,7 @@
         d.units.worker.cash += R.WORKER_RAISE;
       }
       for (const e of this.ents) if (e.owner === p.id && e.kind === 'unit' && !e.dead) this.refit(e);
-      for (const e of this.ents) if (e.cargo) for (const v of e.cargo) if (v.owner === p.id) this.refit(v);
+      for (const e of this.ents) for (const v of e.cargo || e.garrison || []) if (v.owner === p.id) this.refit(v);
       this.events.push({ type: 'researched', owner: p.id, key, level: lvl });
     }
     // recompute a unit's maximum health after research or a promotion, keeping its health percentage
@@ -662,6 +675,18 @@
         case 'gather': this.gather(u, o); break;
         case 'build': this.construct(u, o); break;
         case 'pump': this.pump(u, o); break;
+        case 'man': {      // walk to the turret and climb in, if there is room
+          const t = this.byId.get(o.b);
+          if (!t || t.owner !== u.owner || !t.garrison) { this.idle(u); break; }
+          if (this.rectDist(u.x, u.y, t) <= 1.05) {
+            if (t.garrison.length >= t.def.garrison) { this.msg(u.owner, t.def.name + ' is fully manned'); this.idle(u); break; }
+            u.dead = true; this.byId.delete(u.id); this.anyDead = true; u.path = null; u.order = { type: 'idle' }; u.target = 0; u.massed = false;
+            u.x = u.px = t.x; u.y = u.py = t.y; u.cd = 0; t.garrison.push(u); this.dirty = true;
+            break;
+          }
+          this.goRect(u, t);
+          break;
+        }
         case 'board': {
           const t = this.byId.get(o.t);
           if (!t || t.cargo.length >= t.def.cap) { this.idle(u); break; }
@@ -875,6 +900,7 @@
         kp.stats.killValue += val; if (isU) kp.stats.unitsKilled++; else kp.stats.bldKilled++;
       }
       if (t.cargo) for (const v of t.cargo) { vp.stats.unitsLost++; vp.stats.lostValue += v.def.cash + (v.def.oil || 0); }
+      if (t.garrison && t.garrison.length) this.unman(t, 0.5);   // the crew bail out of the wreck, hurt
       if (!isU) {
         this.setBlock(t.tx, t.ty, t.w, t.h, 0);
         const s = this.byId.get(t.seep); if (s) s.covered = false;
@@ -951,6 +977,15 @@
         b.target = t ? t.id : 0;
         if (t) { b.facing = Math.atan2(t.y - b.y, t.x - b.x); if (b.cd <= 0) this.fire(b, t); }
       }
+      // the men inside fire too, each with its own weapon and rate, from the turret
+      if (b.garrison) for (const g of b.garrison) {
+        if (g.cd > 0) { g.cd--; continue; }
+        if ((this.tick + g.id) % 4) continue;
+        const range = g.def.range + R.GARRISON_RANGE;
+        const t = b.target && this.byId.get(b.target);
+        const tt = t && this.dist(b.x, b.y, t) <= range && this.canSee(b.owner, t) ? t : this.acquire(b, range);
+        if (tt) this.fire(g, tt);
+      }
     }
     spawn(b, type) {
       for (let i = this.players[b.owner].defs.units[type].count || 1; i > 0; i--) this.spawnOne(b, type);
@@ -975,6 +1010,17 @@
     // ---------- outposts ----------
     // Every half second: count armed ground units beside each outpost, by team. One side alone first wears
     // down anyone else's claim, then builds its own; at full strength the outpost is theirs. Two sides: contested, nothing moves.
+    // Put a turret's infantry back on the map around it, with hp scaled by keep.
+    unman(b, keep) {
+      let k = 0;
+      for (const v of b.garrison) {
+        const a = k * 2.4, d = 1 + 0.4 * k++, f = this.nearestFree(b.x + Math.cos(a) * d, b.y + Math.sin(a) * d);
+        v.dead = false; v.x = v.px = f.x; v.y = v.py = f.y; v.hp = Math.max(1, v.hp * keep);
+        v.order = { type: 'idle' }; v.path = null; v.target = 0;
+        this.ents.push(v); this.byId.set(v.id, v);
+      }
+      b.garrison = []; this.dirty = true;
+    }
     updatePosts() {
       const P = R.POST, tick = this.tick;
       if (tick % 10 === 0) {
@@ -1083,6 +1129,7 @@
           p.nb++;
           if (e.built) p.cap += e.def.supply || 0;
           for (const q of e.queue) { const d = p.defs.units[q.type]; p.used += d.supply * (d.count || 1); }
+          if (e.garrison) for (const v of e.garrison) p.used += v.def.supply;
         }
       }
       for (const p of this.players) p.cap = Math.min(R.MAX_FOOD, p.cap);
@@ -1098,6 +1145,7 @@
         h = (Math.imul(h, 31) + Math.round(e.y * 1000)) | 0;
         h = (Math.imul(h, 31) + Math.round((e.hp || e.amount || 0) * 10)) | 0;
         if (e.cargo) h = (Math.imul(h, 31) + e.cargo.length) | 0;
+        if (e.garrison) h = (Math.imul(h, 31) + e.garrison.length * 7 + 1) | 0;
         if (e.rank) h = (Math.imul(h, 31) + e.rank) | 0;
       }
       for (const po of this.posts) h = (Math.imul(h, 31) + po.holder * 1000 + Math.round(po.prog * 100)) | 0;

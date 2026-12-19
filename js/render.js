@@ -524,6 +524,9 @@
           g.translate(cx, cy); g.rotate(b.facing);
           g.fillStyle = '#16181b'; g.fillRect(0, -3, 20, 6);
           g.fillStyle = col; g.beginPath(); g.arc(0, 0, 9, 0, 7); g.fill(); g.stroke();
+          g.rotate(-b.facing);
+          // one helmet per soldier inside
+          if (b.garrison) b.garrison.forEach((v, k) => { g.fillStyle = '#3a4430'; g.beginPath(); g.arc(-7 + k * 7, 11, 3.2, 0, 7); g.fill(); g.stroke(); });
           break;
       }
       g.restore();
