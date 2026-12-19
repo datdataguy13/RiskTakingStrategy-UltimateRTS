@@ -122,7 +122,7 @@
       // supply road between the two bases
       if (s.road && s.road.length > 1) {
         g.lineCap = 'round'; g.lineJoin = 'round';
-        const line = () => { g.beginPath(); g.moveTo(9.5 * T, 10.5 * T); for (const p of s.road) g.lineTo(p.x * T, p.y * T); g.stroke(); };
+        const line = () => { g.beginPath(); g.moveTo(s.roadFrom.x * T, s.roadFrom.y * T); for (const p of s.road) g.lineTo(p.x * T, p.y * T); g.stroke(); };
         g.strokeStyle = P.road; g.lineWidth = 24; line();
         g.strokeStyle = P.roadLite; g.lineWidth = 15; line();
         g.strokeStyle = P.rut; g.lineWidth = 1.5; g.setLineDash([9, 7]);
@@ -462,7 +462,10 @@
           g.strokeStyle = col; g.lineWidth = 3; g.beginPath();
           g.moveTo(x + 10, y + h - 10); g.lineTo(cx, y + 10); g.lineTo(x + w - 10, y + h - 10);
           g.moveTo(x + 17, y + h - 24); g.lineTo(x + w - 17, y + h - 24); g.moveTo(x + 13, y + h - 14); g.lineTo(x + w - 13, y + h - 14); g.stroke();
-          g.fillStyle = '#0a0a0a'; g.beginPath(); g.arc(cx, cy + 8 + (b.built ? Math.sin(this.time * 4 + b.id) * 5 : 0), 5, 0, 7); g.fill();
+          {   // the pump head bobs only while a crew works it, faster with more hands
+            const n = b.crew ? b.crew.length : (b.built ? 1 : 0);
+            g.fillStyle = '#0a0a0a'; g.beginPath(); g.arc(cx, cy + 8 + (b.built && n ? Math.sin(this.time * (2 + n * 1.5) + b.id) * 5 : 0), 5, 0, 7); g.fill();
+          }
           break;
         case 'factory':
           g.fillStyle = col; g.fillRect(x + 8, y + 8, w - 16, h - 16); g.strokeStyle = '#0e1013'; g.strokeRect(x + 8, y + 8, w - 16, h - 16);
@@ -503,6 +506,19 @@
           this.emblem(g, pl.emblem, x + 17, y + 17, 7);
           break;
         }
+        case 'bunker':     // sandbagged mortar pit: a ring of bags round a short, fat tube that turns to its target
+          g.fillStyle = '#2b2f35'; g.beginPath(); g.arc(cx, cy, 27, 0, 7); g.fill(); g.stroke();
+          for (let k = 0; k < 12; k++) {
+            const a = k * Math.PI / 6;
+            g.fillStyle = k % 2 ? '#a08a5c' : '#8c774c';
+            g.beginPath(); g.ellipse(cx + Math.cos(a) * 23, cy + Math.sin(a) * 23, 7, 4.5, a + Math.PI / 2, 0, 7); g.fill(); g.stroke();
+          }
+          g.fillStyle = col; g.beginPath(); g.arc(cx, cy, 13, 0, 7); g.fill(); g.stroke();
+          g.translate(cx, cy); g.rotate(b.facing);
+          g.fillStyle = '#16181b'; g.fillRect(-2, -6, 18, 12); g.strokeRect(-2, -6, 18, 12);
+          g.fillStyle = '#3a3f46'; g.beginPath(); g.arc(16, 0, 6, 0, 7); g.fill(); g.stroke();
+          g.fillStyle = '#050505'; g.beginPath(); g.arc(16, 0, 3.5, 0, 7); g.fill();
+          break;
         case 'turret':
           g.fillStyle = '#22252a'; g.beginPath(); g.arc(cx, cy, 13, 0, 7); g.fill();
           g.translate(cx, cy); g.rotate(b.facing);
@@ -515,6 +531,33 @@
         g.strokeStyle = 'rgba(255,214,90,.8)'; g.lineWidth = 1; g.setLineDash([5, 4]); g.strokeRect(x + 2.5, y + 2.5, w - 5, h - 5); g.setLineDash([]);
         this.bar(g, x + 4, y + h - 9, w - 8, b.progress, '#ffd65a');
       }
+    }
+    // Outpost: a radio mast on a concrete pad, the capture circle around it, a flag in the holder's colours and
+    // an arc showing how far the current claim has got.
+    drawPost(g, e) {
+      const s = this.sim, px = e.x * T, py = e.y * T, R0 = R.POST.radius * T, t = this.time;
+      const teamCol = tm => { const p = s.players.find(q => q.team === tm); return p ? p.color : '#e8eaee'; };
+      const hold = e.holder >= 0 ? s.players[e.holder].color : null;
+      g.save();
+      g.strokeStyle = hold || 'rgba(232,234,238,.55)'; g.globalAlpha = 0.55; g.lineWidth = 2; g.setLineDash([10, 8]);
+      g.beginPath(); g.arc(px, py, R0, 0, 7); g.stroke(); g.setLineDash([]); g.globalAlpha = 1;
+      if (e.prog > 0 && e.prog < 1 && e.capTeam >= 0) {
+        g.strokeStyle = teamCol(e.capTeam); g.lineWidth = 5;
+        g.beginPath(); g.arc(px, py, R0, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * e.prog); g.stroke();
+      }
+      if (e.contested) { g.strokeStyle = `rgba(255,90,90,${0.5 + 0.5 * Math.sin(t * 8)})`; g.lineWidth = 3; g.beginPath(); g.arc(px, py, R0 + 4, 0, 7); g.stroke(); }
+      g.fillStyle = 'rgba(0,0,0,.3)'; g.fillRect(px - 26, py - 22, 56, 54);
+      g.fillStyle = '#6b6f75'; g.fillRect(px - 29, py - 29, 58, 58); g.strokeStyle = '#0e1013'; g.lineWidth = 2; g.strokeRect(px - 29, py - 29, 58, 58);
+      g.fillStyle = '#7d8187'; g.fillRect(px - 23, py - 23, 46, 46);
+      g.strokeStyle = '#2a2d31'; g.lineWidth = 2.5;           // lattice mast
+      g.beginPath(); g.moveTo(px - 9, py + 16); g.lineTo(px, py - 22); g.lineTo(px + 9, py + 16);
+      g.moveTo(px - 6, py + 4); g.lineTo(px + 6, py + 4); g.moveTo(px - 3, py - 8); g.lineTo(px + 3, py - 8); g.stroke();
+      g.fillStyle = `rgba(255,80,60,${0.5 + 0.5 * Math.sin(t * 3 + e.id)})`; g.beginPath(); g.arc(px, py - 23, 3, 0, 7); g.fill();
+      g.fillStyle = hold || '#e8eaee'; g.strokeStyle = '#0e1013'; g.lineWidth = 1.5;
+      const wave = Math.sin(t * 5 + e.id) * 2;
+      g.beginPath(); g.moveTo(px + 14, py - 2); g.lineTo(px + 30, py + 2 + wave); g.lineTo(px + 14, py + 8); g.closePath(); g.fill(); g.stroke();
+      g.strokeStyle = '#e8eaee'; g.beginPath(); g.moveTo(px + 14, py + 22); g.lineTo(px + 14, py - 4); g.stroke();
+      g.restore();
     }
     // Damage shows as fire: the lower the building's health, the more and the bigger the flames.
     drawFire(g, b) {
@@ -648,7 +691,8 @@
             g.beginPath(); g.moveTo(px, py - r); g.lineTo(px + r, py); g.lineTo(px, py + r * 0.8); g.lineTo(px - r, py); g.closePath(); g.fill();
             g.fillStyle = 'rgba(255,255,255,.3)'; g.beginPath(); g.moveTo(px, py - r); g.lineTo(px + r * 0.4, py - r * 0.2); g.lineTo(px - r * 0.5, py - r * 0.1); g.closePath(); g.fill();
           }
-        } else if (e.kind === 'building') { if (e.owner === this.me || exp(e.x, e.y)) blds.push(e); }
+        } else if (e.kind === 'post') this.drawPost(g, e);
+        else if (e.kind === 'building') { if (e.owner === this.me || exp(e.x, e.y)) blds.push(e); }
         else if (e.owner === this.me || vis(e.x, e.y)) units.push(e);
       }
       for (const b of blds) this.drawBuilding(g, b, s.players[b.owner]);
@@ -745,7 +789,7 @@
       for (const u of units) if (sel.has(u.id) || u.hp < u.maxHp) { const w = u.def.r * T * 2 + 6; this.bar(g, u._x - w / 2, u._y - u.def.r * T - 10, w, u.hp / u.maxHp); }
       for (const id of sel) {
         const e = s.byId.get(id);
-        if (e && (e.kind === 'ore' || e.kind === 'seep')) { g.strokeStyle = '#ffe27a'; g.lineWidth = 2; g.strokeRect(e.tx * T, e.ty * T, 2 * T, 2 * T); }
+        if (e && (e.kind === 'ore' || e.kind === 'seep' || e.kind === 'post')) { g.strokeStyle = '#ffe27a'; g.lineWidth = 2; g.strokeRect(e.tx * T, e.ty * T, 2 * T, 2 * T); }
       }
       if (ui.ghost) {
         const gh = ui.ghost, d = me.defs.buildings[gh.type];
@@ -813,6 +857,10 @@
         const i = (e.y | 0) * W + (e.x | 0);
         if (e.kind === 'ore') { if (me.explored[i]) { g.fillStyle = '#ffd84a'; g.fillRect(e.tx * k, e.ty * k, 2 * k, 2 * k); } }
         else if (e.kind === 'seep') { if (me.explored[i] && !e.covered) { g.fillStyle = '#0a0a0a'; g.fillRect(e.tx * k, e.ty * k, 2 * k, 2 * k); } }
+        else if (e.kind === 'post') {   // outposts are always marked: everyone knows where they are and who holds them
+          g.fillStyle = e.holder >= 0 ? s.players[e.holder].color : '#e8eaee'; g.strokeStyle = '#0e1013'; g.lineWidth = 1;
+          g.beginPath(); g.moveTo(e.x * k, e.y * k - 4); g.lineTo(e.x * k + 4, e.y * k); g.lineTo(e.x * k, e.y * k + 4); g.lineTo(e.x * k - 4, e.y * k); g.closePath(); g.fill(); g.stroke();
+        }
         else if (e.kind === 'building') { if (e.owner === this.me || me.explored[i]) { g.fillStyle = s.players[e.owner].color; g.fillRect(e.tx * k, e.ty * k, e.w * k, e.h * k); } }
         else if (e.owner === this.me || me.visible[i]) { g.fillStyle = s.players[e.owner].color; g.fillRect(e.x * k - 1.5, e.y * k - 1.5, 3, 3); }
       }

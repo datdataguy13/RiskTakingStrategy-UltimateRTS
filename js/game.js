@@ -174,11 +174,12 @@
     if (this.watching()) return items;
     if (one && one.owner === this.me && one.type === 'techlab' && one.built) {
       for (const key of R.RESEARCH_ORDER) {
-        const r = R.RESEARCH[key], lvl = p.research[key], spec = r.levels[lvl], doc = key === 'doctrine';
+        const r = R.RESEARCH[key], lvl = p.research[key], spec = r.levels[lvl], doc = key === 'doctrine', econ = R.ECON_RESEARCH.includes(key);
         const name = doc ? p.doctrine.name : r.name + ' ' + ['I', 'II', 'II'][lvl];
         items.push({ act: 'research:' + key, name, key: r.key, cost: spec ? (p.busy[key] ? 'in progress' : costOf(spec)) : 'researched',
           lock: !spec || !!p.busy[key] || !!one.res, poor: !!spec && (p.cash < spec.cash || p.oil < spec.oil),
-          tip: (doc ? p.doctrine.desc : r.desc) + (spec ? `\nTakes ${spec.time} seconds.` : '\nFully researched.') });
+          tip: (doc ? p.doctrine.desc : r.desc) + (spec ? `\nTakes ${spec.time} seconds.` : '\nFully researched.') +
+            (econ && spec ? `\nAfterwards each new ${p.defs.units.worker.name} costs $${R.WORKER_RAISE} more.` : '') });
       }
       items.push({ act: 'cancel', name: 'Cancel', key: 'x', cost: 'research', lock: !one.res, tip: 'Cancel the research in progress for a full refund.' });
     } else if (one && one.owner === this.me && one.type === 'silo' && one.built) {
@@ -192,7 +193,7 @@
         items.push({ act: 'train:' + t, icon: R.icon(p.faction, t, p.color), name: d.name, key: d.key, cost: costOf(d), lock: need, poor: p.cash < d.cash || p.oil < d.oil,
           tip: `${d.desc}${d.dmg ? `\nHP ${d.hp} · Damage ${d.dmg}${d.volley ? ' ×' + d.volley : ''} · Range ${d.range}` : `\nHP ${d.hp}`} · Food ${d.supply * (d.count || 1)}${need ? `\nRequires ${p.defs.buildings[d.req].name}` : ''}` });
       }
-      items.push({ act: 'rally', name: 'Rally Point', key: 'l', cost: 'then click', on: this.mode === 'rally', tip: 'New units gather where you click. Click an ore deposit to send new Workers straight to mining.\nShortcut: right-click the map with this building selected.' });
+      items.push({ act: 'rally', name: 'Rally Point', key: 'l', cost: 'then click', on: this.mode === 'rally', tip: 'New units gather where you click. Click an ore deposit or one of your derricks to send new Workers straight to work.\nShortcut: right-click the map with this building selected.' });
       items.push({ act: 'cancel', name: 'Cancel', key: 'x', cost: 'last in queue', lock: !one.queue.length, tip: 'Cancel the last queued unit for a full refund.' });
     } else {
       for (const [t, d] of Object.entries(p.defs.buildings)) {
@@ -245,6 +246,11 @@
       }
       else if (t && this.fixable(t) && us.some(u => u.type === 'worker')) { this.cmd({ type: 'repair', ids, target: t.id }); this.rend.ping(t.x, t.y, '#ffd65a'); }
       else if (t && t.kind === 'ore' && us.some(u => u.type === 'worker')) { this.cmd({ type: 'gather', ids, target: t.id }); this.rend.ping(t.x, t.y, '#ffe27a'); }
+      else if (t && t.owner === this.me && t.type === 'derrick' && us.some(u => u.type === 'worker')) {
+        const ws = us.filter(u => u.type === 'worker'), room = t.def.crew - t.crew.length;
+        if (room <= 0) this.say('That derrick already has a full crew', true);
+        else { this.cmd({ type: 'crew', ids: ws.slice(0, room).map(u => u.id), target: t.id }); this.rend.ping(t.x, t.y, '#c89bff'); if (ws.length > room) this.say(`Only ${room} more can crew that derrick`); }
+      }
       else { this.cmd({ type: 'move', ids, x, y }); this.rend.ping(x, y, '#6dff8a'); if (us.some(u => u.def.dmg)) Snd.ack(this.sim.players[this.me].faction, 'move'); }
       Snd.play('click');
     } else if (one && one.owner === this.me && one.kind === 'building') this.setRally(one, x, y);
@@ -258,7 +264,7 @@
   game.setRally = function (b, x, y) {
     if (!Object.values(this.sim.players[this.me].defs.units).some(u => u.from === b.type)) return;
     const t = this.pick(x, y);
-    this.cmd({ type: 'rally', building: b.id, x, y, node: t && t.kind === 'ore' ? t.id : 0 });
+    this.cmd({ type: 'rally', building: b.id, x, y, node: t && (t.kind === 'ore' || (t.type === 'derrick' && t.owner === this.me)) ? t.id : 0 });
     this.rend.ping(x, y, '#6dff8a'); Snd.play('click');
   };
 
@@ -450,7 +456,15 @@
     const hp = e => `<div class="hp"><div style="width:${Math.max(0, 100 * e.hp / e.maxHp)}%"></div></div><small>${Math.ceil(e.hp)} / ${e.maxHp} HP</small>`;
     if (one) {
       if (one.kind === 'ore') h = `<h3>Ore Deposit</h3><p>${one.amount} cash remaining</p><p class="dim">Right-click with Workers selected to mine.</p>`;
-      else if (one.kind === 'seep') h = `<h3>Oil Seep</h3><p class="dim">Build an Oil Derrick here (D) for a steady oil income.</p>`;
+      else if (one.kind === 'post') {
+        const P = R.POST, held = one.holder >= 0;
+        h = `<h3${held ? ` style="color:${s.players[one.holder].color}"` : ''}>Outpost${held ? ' — ' + esc(game.pname(one.holder)) : ''}</h3>`;
+        h += `<p>${held ? (s.teamOf[one.holder] === s.teamOf[game.me] ? `Paying your side $${P.cash} / sec and watching the area.` : `Paying them $${P.cash} / sec. Take it from them.`) : `Neutral. Worth $${P.cash} / sec and a wide view to whoever holds it.`}</p>`;
+        if (one.contested) h += '<p>Contested — both sides are here.</p>';
+        else if (one.prog > 0 && one.prog < 1) h += `<p>Being claimed: ${Math.round(one.prog * 100)}%</p>`;
+        h += `<p class="dim">Keep armed ground units inside its circle with no enemies there to take it (${P.capture} seconds). Aircraft and Workers cannot capture.</p>`;
+      }
+      else if (one.kind === 'seep') h = `<h3>Oil Seep</h3><p class="dim">Build an Oil Derrick here (D), then put up to 3 Workers on it to pump oil.</p>`;
       else {
         const d = one.def, foe = one.owner !== game.me, ally = foe && !s.hostile(game.me, one.owner);
         h = `${ico(one, 'big')}<h3 style="color:${s.players[one.owner].color}">${one.rank ? R.RANKS[one.rank] + ' ' : ''}${esc(d.name)}${ally ? ' <em class="ally">ally</em>' : foe ? ' <em>enemy</em>' : ''}</h3>${hp(one)}`;
@@ -468,17 +482,24 @@
           }
           if (one.type === 'worker' && !foe) {
             const job = s.byId.get(one.order.b);
-            h += `<p class="dim">${one.order.type === 'gather' ? 'Mining ore' : one.order.type === 'build' && job ? (job.built ? 'Repairing ' : 'Building ') + esc(job.def.name) : 'Idle — right-click ore to mine, or a damaged building to repair'}</p>`;
+            h += `<p class="dim">${one.order.type === 'gather' ? 'Mining ore' : one.order.type === 'pump' ? 'Pumping oil' : one.order.type === 'build' && job ? (job.built ? 'Repairing ' : 'Building ') + esc(job.def.name) : 'Idle — right-click ore to mine, a derrick to pump oil, or a damaged building to repair'}</p>`;
           }
         } else if (!one.built) h += `<p>Under construction — ${Math.floor(one.progress * 100)}%</p>` + (!foe && one.work < s.tick - 20 ? '<p class="dim">Waiting for a Worker. Right-click here with a Worker selected.</p>' : '');
         else if (!foe) {
           if (one.hp < one.maxHp) h += '<p class="dim">Damaged — right-click here with Workers to repair.</p>';
           if (d.supply) h += `<p>Provides ${d.supply} food</p>`;
-          if (d.oilRate) h += `<p>Pumping ${d.oilRate} oil / sec</p>`;
+          if (d.splash && d.minRange) h += `<p>Damage ${d.dmg} in a ${d.splash}-tile blast · Range ${d.minRange}–${d.range} · cannot hit aircraft</p>`;
+          else if (d.dmg) h += `<p>Damage ${d.dmg} · Range ${d.range}</p>`;
+          if (d.oilRate) {
+            const n = one.crew.length;
+            h += `<p>Crew ${n} / ${d.crew} · pumping ${+(d.oilRate * n).toFixed(2)} oil / sec</p>`;
+            h += `<p class="dim">${n ? `Each ${esc(p.defs.units.worker.name)} adds ${+d.oilRate.toFixed(2)} oil / sec.` : 'No crew, no oil.'}${n < d.crew ? ' Right-click here with Workers to add crew.' : ''}</p>`;
+          }
           if (one.type === 'techlab') {
             const done = R.RESEARCH_ORDER.filter(k => p.research[k]).map(k => k === 'doctrine' ? p.doctrine.name : R.RESEARCH[k].name + ' ' + ['', 'I', 'II'][p.research[k]]);
             if (one.res) h += `<p>Researching ${esc(one.res.key === 'doctrine' ? p.doctrine.name : R.RESEARCH[one.res.key].name)}</p><div class="hp prog"><div style="width:${100 * (1 - one.res.left / one.res.total)}%"></div></div>`;
             h += `<p class="dim">${done.length ? 'Researched: ' + esc(done.join(', ')) : 'Pick an upgrade on the right to research it.'}</p>`;
+            if (R.ECON_RESEARCH.some(k => p.research[k])) h += `<p class="dim">${esc(p.defs.units.worker.name)}s now cost $${p.defs.units.worker.cash} and carry ${p.defs.units.worker.carry} ore a trip.</p>`;
           }
           if (d.charge) {
             const f = one.charge / (d.charge * TPS);
@@ -513,6 +534,13 @@
         }
       }
       else if (ev.type === 'placed') { if (ev.owner === game.me) Snd.play('place'); }
+      else if (ev.type === 'post') {
+        const mine = s.teamOf[ev.owner] === s.teamOf[game.me], you = ev.owner === game.me;
+        const who = you ? 'You' : game.pname(ev.owner);
+        game.say(`${who} ${ev.lost ? 'lost' : 'captured'} an outpost`, ev.lost ? mine : !mine);
+        if (you) Snd.play(ev.lost ? 'alert' : 'done');
+        if (ev.lost && you) game.alert = { x: ev.x, y: ev.y, t: 4 };
+      }
       else if (ev.type === 'built') {
         if (ev.owner === game.me) { game.say(ev.name + ' complete'); Snd.play('done'); Snd.say('Construction complete.', 'eva'); }
         else if (ev.btype === 'silo') { const foe = s.hostile(game.me, ev.owner); game.say(`${game.pname(ev.owner)} has built a superweapon`, foe); if (foe) { Snd.play('alert'); Snd.say('Warning. Enemy superweapon detected.', 'eva'); } }

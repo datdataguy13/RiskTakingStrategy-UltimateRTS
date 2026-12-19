@@ -362,6 +362,8 @@
     }
     if (sim.players.length > 2 || rp) h += sim.players.map(p =>
       `<div class="row"><b style="color:${p.color}">${esc(game.pname(p.id))}</b><small>Team ${p.team + 1}${p.team === sim.winner ? ' · winner' : ''} — destroyed $${p.stats.killValue}, lost $${p.stats.lostValue}, trained ${p.stats.built} units</small></div>`).join('');
+    // which way each computer player chose to fight this match
+    if (game.bots.length) h += `<p class="sub">${game.bots.map(b => { const st = R.AI_STYLES[b.style]; return `<b style="color:${sim.players[b.pid].color}">${esc(game.pname(b.pid))}</b> played as a <b>${st.name}</b>: ${esc(st.desc)}`; }).join('<br>')}</p>`;
     $('end-body').innerHTML = h;
     setTimeout(() => { if (game.over) $('end').classList.remove('hidden'); }, 900);
   };

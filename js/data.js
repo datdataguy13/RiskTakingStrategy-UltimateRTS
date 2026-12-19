@@ -10,7 +10,7 @@
   // Only + - * / here: unlike Math.cos, those give identical results in every browser, which lockstep multiplayer needs.
   R.DAY_SECS = 720;
   R.NIGHT_SIGHT = { unit: 0.35, building: 0.15 };     // sight lost at full night
-  R.REPLAY_V = 2;                                       // bump when a change makes older replays play back differently
+  R.REPLAY_V = 3;                                       // bump when a change makes older replays play back differently
   const ss = (a, b, x) => { const t = x <= a ? 0 : x >= b ? 1 : (x - a) / (b - a); return t * t * (3 - 2 * t); };
   // phase 0..1 through the day (0.5 is midnight); night 0..1; warm 0..1 is the orange of sunset and sunrise
   R.daylight = function (tick) {
@@ -33,9 +33,9 @@
 
   // Base stats. Each faction renames and modifies these (see FACTIONS below).
   const UNITS = {
-    worker: { name: 'Worker', key: 'w', cash: 50, oil: 0, supply: 1, hp: 60, speed: 2.4, armor: 'inf',
+    worker: { name: 'Worker', key: 'w', cash: 50, oil: 0, supply: 1, hp: 60, speed: 2.4, armor: 'inf', carry: 10,
       dmg: 0, range: 0, cd: 1, sight: 6, time: 8, r: 0.28, from: 'hq',
-      desc: 'Mines ore and hauls it back to a Command Center.' },
+      desc: 'Mines ore and hauls it back to a Command Center, crews oil derricks, and builds.' },
     rifle: { name: 'Rifleman', key: 'r', cash: 80, oil: 0, supply: 1, hp: 95, speed: 2.1, armor: 'inf',
       dmg: 9, dtype: 'bullet', range: 4.5, cd: 0.7, sight: 7, time: 7, r: 0.28, from: 'barracks',
       desc: 'Basic infantry. Strong vs infantry, weak vs armor.' },
@@ -94,17 +94,22 @@
       desc: 'Produces food. Each one feeds 8 more troops.' },
     barracks: { name: 'Barracks', key: 'b', cash: 200, oil: 0, hp: 800, time: 18, w: 3, h: 2, sight: 6,
       desc: 'Trains infantry.' },
-    derrick: { name: 'Oil Derrick', key: 'd', cash: 150, oil: 0, hp: 500, time: 14, w: 2, h: 2, sight: 5, oilRate: 1.5,
-      desc: 'Pumps oil. Must be built on an oil seep.' },
+    // oilRate is per Worker on the crew; an empty derrick pumps nothing
+    derrick: { name: 'Oil Derrick', key: 'd', cash: 150, oil: 0, hp: 500, time: 14, w: 2, h: 2, sight: 5, oilRate: 0.6, crew: 3,
+      desc: 'Pumps oil while Workers crew it. Must be built on an oil seep. Each Worker on the crew (up to 3) adds to the flow: right-click it with Workers.' },
     factory: { name: 'War Factory', key: 'v', cash: 400, oil: 0, hp: 1100, time: 26, w: 3, h: 3, sight: 6, req: 'barracks',
       desc: 'Builds vehicles. Vehicles burn oil.' },
     techlab: { name: 'Tech Lab', key: 't', cash: 300, oil: 100, hp: 600, time: 24, w: 2, h: 2, sight: 6, req: 'factory',
-      desc: 'Unlocks artillery and your faction\'s elite unit.' },
+      desc: 'Unlocks artillery and your faction\'s elite unit. Researches upgrades for your army, your Workers and your defenses.' },
     airfield: { name: 'Airfield', key: 'r', cash: 350, oil: 50, hp: 900, time: 24, w: 4, h: 2, sight: 7, req: 'factory',
       desc: 'Builds transport aircraft that airlift and paradrop infantry.' },
     turret: { name: 'Gun Turret', key: 'g', cash: 150, oil: 0, hp: 500, time: 12, w: 1, h: 1, sight: 8, req: 'barracks',
       dmg: 18, dtype: 'shell', range: 6.5, cd: 0.7,
       desc: 'Base defense. Engages anything in range, including drones.' },
+    // splash defense: weak against one target, brutal against a crowd. Cannot hit what is right next to it, or aircraft.
+    bunker: { name: 'Mortar Bunker', key: 'k', cash: 300, oil: 60, hp: 900, time: 22, w: 2, h: 2, sight: 9, req: 'factory',
+      dmg: 38, dtype: 'explosive', splash: 1.7, range: 8.5, minRange: 2.5, noAir: 1, cd: 2.6,
+      desc: 'Heavy base defense. Lobs shells that hurt everything near where they land, so the bigger the crowd, the more damage. Cannot hit targets right beside it, or aircraft: pair it with turrets.' },
     silo: { name: 'Superweapon', key: 'n', cash: 1500, oil: 600, hp: 1200, time: 60, w: 3, h: 3, sight: 6, req: 'techlab', charge: 240,
       desc: 'Charges for four minutes, then strikes anywhere on the map. Everyone is warned when it is built and when it fires. One per commander.' }
   };
@@ -118,14 +123,14 @@
       name: 'Liberty Command', short: 'Liberty', color: '#3f8cff', alt: '#39c5cf', hull: '#b3a274', emblem: 'star', unique: 'drone', unique2: 'sniper',
       voice: { pitch: 1.0, rate: 1.15, select: ['Ready.', 'Standing by.', 'Go ahead, command.', 'Awaiting orders.'], move: ['Roger that.', 'Moving out.', 'Copy.', 'On the move.'], attack: ['Weapons free.', 'Engaging.', 'Target acquired.', 'Light them up.'] },
       tagline: 'Precision weapons. Advanced tech. Air power.',
-      perks: ['+15% weapon range on all units', 'Body armor: units have +5% HP', 'Derricks pump 30% more oil', 'Elites: Reaper Drone and Sniper Team', 'Superweapon: Orbital Lance, one pinpoint blast', 'Units cost 10% more'],
+      perks: ['+15% weapon range on all units', 'Body armor: units have +5% HP', 'Derrick crews pump 30% more oil', 'Elites: Reaper Drone and Sniper Team', 'Superweapon: Orbital Lance, one pinpoint blast', 'Units cost 10% more'],
       // strike: n blasts of dmg within radius, scattered over spread tiles, one every gap ticks
       strike: { name: 'Orbital Lance', n: 1, radius: 3, dmg: 900, dtype: 'explosive', spread: 0, gap: 1, look: 'beam' },
       doctrine: { name: 'Satellite Uplink', desc: 'Everything you own sees 2 tiles farther, and Guard Towers gain 1.5 range.',
         apply(d) { for (const u of Object.values(d.units)) u.sight += 2; for (const b of Object.values(d.buildings)) b.sight += 2; d.buildings.turret.range += 1.5; } },
       names: { worker: 'Engineer', rifle: 'Marine', rocket: 'Javelin Team', buggy: 'Recon Jeep', tank: 'Liberator MBT', artillery: 'Paladin Howitzer',
         transport: 'Osprey Tiltrotor', airfield: 'Airbase',
-        hq: 'Forward HQ', farm: 'Supply Depot', barracks: 'Barracks', factory: 'Motor Pool', techlab: 'R&D Lab', turret: 'Guard Tower', silo: 'Uplink Station' },
+        hq: 'Forward HQ', farm: 'Supply Depot', barracks: 'Barracks', factory: 'Motor Pool', techlab: 'R&D Lab', turret: 'Guard Tower', bunker: 'Fire Base', silo: 'Uplink Station' },
       mod(d) {
         for (const u of Object.values(d.units)) { if (u.range > 1) u.range = +(u.range * 1.15).toFixed(2); u.hp = Math.round(u.hp * 1.05); cost(u, 1.1); }
         d.buildings.derrick.oilRate = +(d.buildings.derrick.oilRate * 1.3).toFixed(2);
@@ -142,7 +147,7 @@
         apply(d) { for (const u of Object.values(d.units)) if (u.veh) u.regen = 0.01; } },
       names: { worker: 'Worker', rifle: 'Motor Rifleman', rocket: 'RPG Trooper', buggy: 'BTR Scout', tank: 'Medved Tank', artillery: 'Msta Howitzer',
         transport: 'Condor Helicopter', airfield: 'Aerodrome',
-        hq: 'Federal Command', farm: 'Kolkhoz', barracks: 'Barracks', factory: 'Tank Works', techlab: 'Institute', turret: 'Bunker Gun', silo: 'Missile Silo' },
+        hq: 'Federal Command', farm: 'Kolkhoz', barracks: 'Barracks', factory: 'Tank Works', techlab: 'Institute', turret: 'Bunker Gun', bunker: 'Mortar Redoubt', silo: 'Missile Silo' },
       mod(d) {
         for (const u of Object.values(d.units)) if (u.veh) { u.hp = Math.round(u.hp * 1.25); u.speed = +(u.speed * 0.95).toFixed(2); }
         for (const k of ['tank', 'juggernaut']) d.units[k].dmg = Math.round(d.units[k].dmg * 1.15);
@@ -158,7 +163,7 @@
         apply(d) { for (const u of Object.values(d.units)) u.time = +(u.time * 0.75).toFixed(1); } },
       names: { worker: 'Laborer', rifle: 'Conscripts', rocket: 'RPG Team', buggy: 'Technical', tank: 'Chonma Tank', artillery: 'Koksan Gun',
         transport: 'Colt Biplane', airfield: 'Airstrip',
-        hq: 'Party Headquarters', farm: 'Collective Farm', barracks: 'Conscription Office', factory: 'Tractor Plant', techlab: 'Rocket Institute', turret: 'Gun Nest', silo: 'Rocket Battery' },
+        hq: 'Party Headquarters', farm: 'Collective Farm', barracks: 'Conscription Office', factory: 'Tractor Plant', techlab: 'Rocket Institute', turret: 'Gun Nest', bunker: 'Mortar Nest', silo: 'Rocket Battery' },
       descs: { rifle: 'Two cheap conscripts per order. Strength in numbers.' },
       mod(d) {
         for (const u of Object.values(d.units)) { cost(u, 0.8); u.time = +(u.time * 0.7).toFixed(1); u.hp = Math.round(u.hp * 0.85); }
@@ -177,7 +182,7 @@
       apply(d) { for (const u of Object.values(d.units)) if (u.horde) u.horde = 1.45; } },
     names: { worker: 'Construction Crew', rifle: 'Guardsman', rocket: 'Red Arrow Team', buggy: 'Lynx Scout', tank: 'Tiger Tank', artillery: 'Thunder Gun',
       transport: 'Crane Airlifter', airfield: 'Air Corps Field',
-      hq: 'Central Command', farm: 'Granary', barracks: 'Garrison', factory: 'Heavy Industry Plant', techlab: 'Weapons Bureau', turret: 'Sentry Gun', silo: 'Firestorm Battery' },
+      hq: 'Central Command', farm: 'Granary', barracks: 'Garrison', factory: 'Heavy Industry Plant', techlab: 'Weapons Bureau', turret: 'Sentry Gun', bunker: 'Thunder Bunker', silo: 'Firestorm Battery' },
     mod(d) {
       for (const b of Object.values(d.buildings)) { cost(b, 0.75); b.time = +(b.time * 0.6).toFixed(1); }
       for (const u of Object.values(d.units)) { if (u.veh) u.oil = round5(u.oil * 1.15); if (u.dmg) u.horde = 1.25; }
@@ -190,12 +195,28 @@
       levels: [{ cash: 300, oil: 150, time: 45 }, { cash: 500, oil: 300, time: 70 }] },
     armor: { name: 'Armor', key: 'a', desc: 'All units gain 10% health per level.',
       levels: [{ cash: 300, oil: 150, time: 45 }, { cash: 500, oil: 300, time: 70 }] },
-    doctrine: { name: 'Doctrine', key: 'd', desc: '', levels: [{ cash: 400, oil: 200, time: 60 }] }
+    doctrine: { name: 'Doctrine', key: 'd', desc: '', levels: [{ cash: 400, oil: 200, time: 60 }] },
+    // economy specialists: better Workers, who then cost a little more to train
+    mineral: { name: 'Mineral Engineers', key: 'i', desc: 'Workers carry 20% more ore on every trip, per level.',
+      levels: [{ cash: 200, oil: 0, time: 40 }, { cash: 350, oil: 100, time: 60 }] },
+    petroleum: { name: 'Petroleum Engineers', key: 'o', desc: 'Each Worker crewing a derrick pumps 25% more oil, per level.',
+      levels: [{ cash: 200, oil: 0, time: 40 }, { cash: 350, oil: 100, time: 60 }] },
+    architects: { name: 'Architects', key: 'r', desc: 'Buildings go up 20% faster, per level.',
+      levels: [{ cash: 200, oil: 0, time: 40 }, { cash: 350, oil: 100, time: 60 }] },
+    fortify: { name: 'Fortifications', key: 'f', desc: 'Turrets and Mortar Bunkers get 30% more health and 1 more range, per level. Does not raise the Worker price.',
+      levels: [{ cash: 250, oil: 50, time: 45 }, { cash: 400, oil: 150, time: 60 }] }
   };
-  R.RESEARCH_ORDER = ['weapons', 'armor', 'doctrine'];
+  R.RESEARCH_ORDER = ['weapons', 'armor', 'doctrine', 'mineral', 'petroleum', 'architects', 'fortify'];
+  R.DEFENSES = ['turret', 'bunker'];
+  R.ECON_RESEARCH = ['mineral', 'petroleum', 'architects'];
+  R.WORKER_RAISE = 5;   // every specialist level hired adds this much to the Worker's price
+  R.ORE_TRIP = 10;      // ore a Worker carries per trip before Mineral Engineers
   // Veterancy: a unit is promoted once it has destroyed VET_AT[rank] times its own price.
   R.VET_AT = [2, 5]; R.VET_DMG = 0.15; R.VET_HP = 0.1; R.VET_REGEN = 0.01;
   R.RANKS = ['', 'Veteran', 'Elite'];
+  // Outposts: neutral sites out on the map. Stand armed ground units beside one, with no enemy there, to take it.
+  // Holding one pays cash every second and lights up the area around it.
+  R.POST = { radius: 3.5, capture: 12, cash: 3, sight: 8 };
   R.STRIKE_WARN = 80;   // ticks between a superweapon launch and its first blast
   R.MAX_PLAYERS = 4;
   // Address of the hosted multiplayer server. The single-player site (GitHub Pages) has no game
@@ -207,9 +228,11 @@
   R.FACTION_ORDER = ['liberty', 'bear', 'vanguard', 'dragon'];
 
   // Map themes. water/trees/rock steer terrain generation; the renderer owns the look.
+  // water is a noise threshold (rivers and lakes anywhere); lakes instead places that many oases
+  // per corner, kept away from bases and the middle of the map.
   R.THEMES = {
     grass:  { name: 'Grassland', water: 0.30, trees: 0.68, rock: 0.012 },
-    desert: { name: 'Desert',    water: 0.20, trees: 0.77, rock: 0.035 },
+    desert: { name: 'Desert',    water: 0,    lakes: 2, trees: 0.77, rock: 0.012 },
     snow:   { name: 'Winter',    water: 0.31, trees: 0.63, rock: 0.015 }
   };
   R.THEME_ORDER = ['grass', 'desert', 'snow'];

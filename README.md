@@ -45,9 +45,28 @@ Run exactly one instance. Rooms live in that process's memory, so two instances 
 | People's Vanguard | Cheap, fast to build, rifles train in pairs, Barrage rocket artillery. Units are fragile. |
 | Jade Dragon Republic | Industry and numbers: buildings are cheap and go up fast, massed infantry and tanks hit harder, Fire Dragon flamethrower tank. Vehicles burn more oil. |
 
+## Computer players
+
+Each computer player picks a style at the start of a match, and the end screen tells you which one you faced:
+
+| Style | How it plays |
+|---|---|
+| Balanced | builds a solid army and attacks once it outnumbers you |
+| Rusher | attacks early and often with small, infantry-heavy groups |
+| Turtle | fortifies with turrets and Mortar Bunkers, builds its economy, then attacks with one huge army |
+| Raider | sends fast squads after your Workers, derricks and outposts |
+| Technologist | researches everything, fields elite units and races for the superweapon |
+
+Difficulty sets how well it plays; style sets how. Every style also sends troops to take outposts, and pulls a beaten attack back home instead of fighting to the last unit.
+
 ## Research, veterans and superweapons
 
+- **Oil:** build a Derrick on an oil seep, then crew it: right-click it with Workers selected. Each Worker on the crew (up to 3) pumps 0.6 oil a second; an empty derrick pumps nothing. The Worker who builds a derrick stays on as its first crew.
 - **Research:** select a Tech Lab to buy Weapons and Armor upgrades (two levels each, +10% per level) and your faction's doctrine.
+- **Worker specialists** (also at the Tech Lab, two levels each): Mineral Engineers, +20% ore per trip; Petroleum Engineers, +25% oil per derrick crew member; Architects, buildings go up 20% faster. Each level makes new Workers cost $5 more.
+- **Fortifications** (Tech Lab, two levels): Turrets and Mortar Bunkers get +30% health and +1 range per level.
+- **Mortar Bunker:** a heavy defense (needs a War Factory). Its shells hurt everything near where they land, so it punishes a big crowded army. It cannot hit units right next to it, or aircraft, so pair it with Gun Turrets.
+- **Outposts:** neutral radio masts out on the map (the two empty corners in a duel, the middle of each edge with four players). Keep armed ground units inside the circle with no enemies there for 12 seconds to take one. Holding it pays $3 a second and shows you the area around it. Workers and aircraft cannot capture.
 - **Veterans:** a unit that destroys twice its own price in enemy assets becomes a Veteran (+15% damage, +10% health), and at five times, Elite (+30% damage, +20% health, heals itself). Chevrons mark them.
 - **Superweapon:** needs a Tech Lab, costs a lot, and charges for four minutes. Select it, press `L`, and click a target anywhere on the map. Everyone is warned when one is built and sees where a strike will land a few seconds before it hits. One per player.
 
@@ -93,6 +112,7 @@ Each faction's troops have a personality. They react to promotions, superweapons
 | Airlift | build an Airfield and a transport; right-click the transport with infantry selected to board; `U`, then click to paradrop them |
 | Camera | arrow keys, screen edges, minimap |
 | Control groups | `Ctrl+1–9` to save, `1–9` to recall |
+| Crew a derrick | right-click your Oil Derrick with Workers selected |
 | Research | select a Tech Lab, pick an upgrade |
 | Superweapon | select it, `L`, then click the target |
 | Chat (multiplayer) | `Enter`; `Tab` switches allies / everyone |
@@ -110,6 +130,8 @@ node test/replay-test.js   # a recorded match plays back identically
 node test/strike-test.js   # superweapons: building, charging, firing and damage rules for every faction
 node test/net-test.js      # two clients and a computer player through the real server stay in sync,
                            # through a drop, a rejoin and a rematch
+node test/econ-test.js     # derrick crews, worker specialists, start corners and map widening
+node test/ai-style-test.js # computer styles, outposts and the Mortar Bunker
 ```
 
 ## Roadmap

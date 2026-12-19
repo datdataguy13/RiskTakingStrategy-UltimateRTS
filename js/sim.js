@@ -38,7 +38,7 @@
       this.theme = R.THEMES[o.theme] ? o.theme : 'grass';
       this.road = null;
       this.tick = 0; this.nextId = 1;
-      this.ents = []; this.byId = new Map(); this.proj = []; this.strikes = [];
+      this.ents = []; this.byId = new Map(); this.proj = []; this.strikes = []; this.posts = [];
       this.events = []; this.cmdQ = [];
       this.winner = -1; this.dirty = true; this.anyDead = false; this.fogV = 0;
       this.terrain = new Uint8Array(N);   // 0 grass, 1 water, 2 trees, 3 rock
@@ -61,7 +61,7 @@
           hull: f.hull, emblem: f.emblem, strike: f.strike, doctrine: f.doctrine,
           color, cash: R.START_CASH, oil: 0, used: 0, cap: 0, alive: true, ai: !!pl.ai,
           visible: fog.get(team).visible, explored: fog.get(team).explored, lastAttack: null,
-          research: { weapons: 0, armor: 0, doctrine: 0 }, busy: {},
+          research: { weapons: 0, armor: 0, doctrine: 0, mineral: 0, petroleum: 0, architects: 0, fortify: 0 }, busy: {},
           stats: { cash: 0, oil: 0, spent: 0, built: 0, unitsLost: 0, bldLost: 0, killValue: 0, lostValue: 0, unitsKilled: 0, bldKilled: 0 }
         };
       });
@@ -91,7 +91,19 @@
         }
         return out;
       };
-      const ores = spread(ORE), seeps = spread(SEEP);
+      // Expansions shift a few tiles from match to match. The ore and oil by each HQ stay put, and so does
+      // anything sitting on a mirror line (moving it would split it in two).
+      const jr = rng32(this.seed ^ 0x2545f491);
+      const jitter = list => list.map((o, i) => {
+        const dx = ((jr() * 7) | 0) - 3, dy = ((jr() * 7) | 0) - 3;
+        if (i < 2 || syms.slice(1).some(f => { const m = f(o); return Math.hypot(m[0] - o[0], m[1] - o[1]) < 8; })) return o;
+        return [o[0] + dx, o[1] + dy, o[2]];
+      });
+      const ores = spread(jitter(ORE)), seeps = spread(jitter(SEEP));
+      // outposts: in a duel, the two empty corners; with four players, the middle of each edge
+      const posts = spread(four ? [[mid, 5], [5, mid]] : [[W - 12, 10]]);
+      // the same mirrors for points rather than 2x2 tiles
+      const psyms = four ? [p => p, p => [W - p[0], p[1]], p => [p[0], H - p[1]], p => [W - p[0], H - p[1]]] : [p => p, p => [W - p[0], H - p[1]]];
       // corners: HQ tile, where the first workers stand, and the spot paths are checked from
       const C = [
         { hq: [6, 6], wx: 5.5, wy: 9.5, dx: 1 }, { hq: [W - 9, H - 9], wx: W - 5.5, wy: H - 9.5, dx: -1 },
@@ -113,7 +125,21 @@
         const n1 = noiseGrid(rnd, W, 9), n2 = noiseGrid(rnd, W, 6);
         const th = R.THEMES[this.theme];
         const water = attempt < 20 ? th.water : 0, trees = attempt < 25 ? th.trees : 2;
-        const pick = (x, y) => n1(x, y) < water ? 1 : n2(x, y) > trees ? 2 : rnd() < th.rock ? 3 : 0;
+        // oases: a few lakes per corner, clear of the bases, the resources and the middle of the map
+        const lakes = [];
+        if (th.lakes && attempt < 20) {
+          const keep = bases.map(b => [b.hq[0] + 1.5, b.hq[1] + 1.5]), res = ores.concat(seeps, posts).map(o => [o[0] + 1, o[1] + 1]);
+          for (let k = 0, tries = 0; k < th.lakes && tries < 80; tries++) {
+            const x = 4 + rnd() * (W - 8), y = 4 + rnd() * (H - 8), r = 2.5 + rnd() * 2;
+            const near = (pts, d) => pts.some(q => Math.hypot(q[0] - x, q[1] - y) < d);
+            if (Math.hypot(x - W / 2, y - H / 2) < W * 0.22 || near(keep, 15 + r) || near(res, 5 + r) || near(lakes, 9 + r)) continue;
+            if (four && (Math.abs(x - W / 2) < r + 4 || Math.abs(y - H / 2) < r + 4)) continue;
+            for (const f of psyms) { const m = f([x, y]); lakes.push([m[0], m[1], r]); }
+            k++;
+          }
+        }
+        const lake = (x, y) => { for (const l of lakes) if (Math.hypot(x + 0.5 - l[0], y + 0.5 - l[1]) < l[2] * (0.7 + 0.6 * n1(x, y))) return true; return false; };
+        const pick = (x, y) => n1(x, y) < water || (lakes.length && lake(x, y)) ? 1 : n2(x, y) > trees ? 2 : rnd() < th.rock ? 3 : 0;
         if (four) {
           for (let y = 0; y < H / 2; y++) for (let x = 0; x < W / 2; x++) {
             const v = pick(x, y), x2 = W - 1 - x, y2 = H - 1 - y;
@@ -135,27 +161,59 @@
         for (const b of bases) clear(b.hq[0] + 1.5, b.hq[1] + 1.5, 10);
         for (const o of ores) clear(o[0] + 1, o[1] + 1, 3.6);
         for (const s of seeps) clear(s[0] + 1, s[1] + 1, 3.6);
+        for (const o of posts) clear(o[0] + 1, o[1] + 1, R.POST.radius + 1);
+        // Open up narrow gaps: a passage under 3 tiles wide between two obstacles gets its walls knocked back,
+        // so armies are not funnelled single file. Works from a snapshot, so the map stays symmetric.
+        for (let pass = 0; pass < 6; pass++) {
+          const snap = t.slice(), open = [];
+          const scan = (len, at) => {
+            for (let i = 0; i < len;) {
+              if (snap[at(i)]) { i++; continue; }
+              let j = i; while (j < len && !snap[at(j)]) j++;
+              if (j - i < 3) { if (i > 0) open.push(at(i - 1)); if (j < len) open.push(at(j)); }
+              i = j;
+            }
+          };
+          for (let y = 0; y < H; y++) scan(W, i => y * W + i);
+          for (let x = 0; x < W; x++) scan(H, i => i * W + x);
+          if (!open.length) break;
+          for (const k of open) t[k] = 0;
+        }
         for (let i = 0; i < t.length; i++) this.block[i] = t[i] ? 1 : 0;
         // every base and resource must be reachable from the first corner
         let ok = true;
-        const targets = bases.slice(1).map(b => [b.wx, b.wy + (b.wy < H / 2 ? 1 : -1)]).concat(ores.map(o => [o[0] + 1, o[1] + 1]), seeps.map(s => [s[0] + 1, s[1] + 1]));
+        const targets = bases.slice(1).map(b => [b.wx, b.wy + (b.wy < H / 2 ? 1 : -1)]).concat(ores.map(o => [o[0] + 1, o[1] + 1]), seeps.map(s => [s[0] + 1, s[1] + 1]), posts.map(o => [o[0] + 1, o[1] + 1]));
         for (const g of targets) {
           if (!this.findPath(9.5, 10.5, { x0: g[0], y0: g[1], x1: g[0], y1: g[1] }, 2.5).reached) { ok = false; break; }
         }
         if (ok) break;
       }
 
-      for (const o of ores) this.addNode('ore', o[0], o[1], o[2]);
-      for (const s of seeps) this.addNode('seep', s[0], s[1], 0);
+      // Flip the finished map left-right and/or top-bottom, so who starts in which corner changes from match to match.
+      const fr = rng32(this.seed ^ 0x68e31da4), fx = fr() < 0.5, fy = fr() < 0.5;
+      if (fx || fy) {
+        const snap = t.slice();
+        for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) t[y * W + x] = snap[(fy ? H - 1 - y : y) * W + (fx ? W - 1 - x : x)];
+        for (let i = 0; i < t.length; i++) this.block[i] = t[i] ? 1 : 0;
+      }
+      const ftx = (x, w) => fx ? W - w - x : x, fty = (y, h) => fy ? H - h - y : y;
+      const fpx = x => fx ? W - x : x, fpy = y => fy ? H - y : y;
+      for (const o of ores) this.addNode('ore', ftx(o[0], 2), fty(o[1], 2), o[2]);
+      for (const s of seeps) this.addNode('seep', ftx(s[0], 2), fty(s[1], 2), 0);
+      for (const o of posts) this.posts.push(this.addNode('post', ftx(o[0], 2), fty(o[1], 2), 0));
       this.players.forEach((p, i) => {
-        const c = corner[i];
+        const c0 = corner[i], c = { hq: [ftx(c0.hq[0], 3), fty(c0.hq[1], 3)], wx: fpx(c0.wx), wy: fpy(c0.wy), dx: fx ? -c0.dx : c0.dx };
         p.home = { x: c.hq[0] + 1.5, y: c.hq[1] + 1.5 };
         this.addBuilding('hq', i, c.hq[0], c.hq[1], true);
         for (let k = 0; k < 5; k++) this.addUnit('worker', i, c.wx + k * c.dx, c.wy);
       });
       for (const u of this.ents) if (u.kind === 'unit') this.autoGather(u);
       // cosmetic supply road linking the two bases of a duel
-      if (!four) this.road = this.findPath(9.5, 10.5, { x0: W - 9.5, y0: H - 10.5, x1: W - 9.5, y1: H - 10.5 }, 1.5).path;
+      if (!four) {
+        this.roadFrom = { x: fpx(9.5), y: fpy(10.5) };
+        const gx = fpx(W - 9.5), gy = fpy(H - 10.5);
+        this.road = this.findPath(this.roadFrom.x, this.roadFrom.y, { x0: gx, y0: gy, x1: gx, y1: gy }, 1.5).path;
+      }
     }
 
     // ---------- entities ----------
@@ -175,6 +233,7 @@
       if (type === 'derrick') {
         const s = this.seepAt(tx, ty);
         if (s) { s.covered = true; b.seep = s.id; }
+        b.crew = [];         // ids of the Workers pumping it, in arrival order
       }
       this.setBlock(tx, ty, d.w, d.h, 1);
       this.ents.push(b); this.byId.set(b.id, b); this.dirty = true;
@@ -182,7 +241,9 @@
     }
     addNode(kind, tx, ty, amount) {
       const n = { id: this.nextId++, kind, type: kind, owner: -1, tx, ty, w: 2, h: 2, x: tx + 1, y: ty + 1, amount, covered: false, dead: false };
-      if (kind === 'ore') this.setBlock(tx, ty, 2, 2, 1);
+      // an outpost is never owned (nothing can shoot it): holder is the player collecting from it, capTeam the side whose claim prog measures
+      if (kind === 'post') { n.holder = -1; n.capTeam = -1; n.prog = 0; n.contested = false; }
+      if (kind === 'ore' || kind === 'post') this.setBlock(tx, ty, 2, 2, 1);
       this.ents.push(n); this.byId.set(n.id, n);
       return n;
     }
@@ -398,6 +459,12 @@
           if (rest.length) this.orderMove(rest, t.x, t.y + 1.6, 'move');
           break;
         }
+        case 'crew': {     // Workers go and pump a derrick
+          const t = this.byId.get(c.target);
+          if (!t || t.owner !== c.player || t.type !== 'derrick') return;
+          for (const u of this.own(c.ids, c.player)) if (u.type === 'worker') { u.order = { type: 'pump', b: t.id }; u.path = null; u.target = 0; u.repath = 0; }
+          break;
+        }
         case 'build': {
           const d = p.defs.buildings[c.btype];
           if (!d) return;
@@ -444,7 +511,7 @@
           if (p.used + qs > p.cap) return this.msg(c.player, p.cap >= R.MAX_FOOD ? 'Army at maximum size' : 'Not enough food — build more Farms');
           this.pay(p, d, 1);
           const total = Math.round(d.time * TPS);
-          b.queue.push({ type: c.utype, left: total, total });
+          b.queue.push({ type: c.utype, left: total, total, cash: d.cash, oil: d.oil || 0 });   // refunds give back what was paid
           p.used += qs;
           break;
         }
@@ -454,7 +521,7 @@
           if (b.res) { this.pay(p, b.res.spec, -1); delete p.busy[b.res.key]; b.res = null; return; }
           if (!b.queue.length) return;
           const q = b.queue.pop();
-          this.pay(p, p.defs.units[q.type], -1); this.dirty = true;
+          this.pay(p, q.cash !== undefined ? q : p.defs.units[q.type], -1); this.dirty = true;
           break;
         }
         case 'rally': {
@@ -505,7 +572,18 @@
         for (const u of Object.values(d.units).concat(Object.values(d.buildings))) if (u.dmg) u.dmg = +(u.dmg * 1.1).toFixed(1);
       } else if (key === 'armor') {
         for (const u of Object.values(d.units)) u.hp = Math.round(u.hp * 1.1);
-      } else p.doctrine.apply(d);
+      } else if (key === 'doctrine') p.doctrine.apply(d);
+      else if (key === 'fortify') {
+        for (const k of R.DEFENSES) { const b = d.buildings[k]; b.hp = Math.round(b.hp * 1.3); b.range += 1; }
+        // standing defenses are reinforced too, keeping their health percentage
+        for (const e of this.ents) if (e.owner === p.id && e.kind === 'building' && R.DEFENSES.includes(e.type) && !e.dead) { e.hp = e.hp / e.maxHp * e.def.hp; e.maxHp = e.def.hp; }
+      } else {
+        // economy specialists: better Workers, who then cost a little more to train
+        if (key === 'mineral') d.units.worker.carry = Math.round(R.ORE_TRIP * (1 + 0.2 * lvl));
+        else if (key === 'petroleum') d.buildings.derrick.oilRate = +(d.buildings.derrick.oilRate * 1.25).toFixed(3);
+        else for (const b of Object.values(d.buildings)) b.time = +(b.time * 0.8).toFixed(1);
+        d.units.worker.cash += R.WORKER_RAISE;
+      }
       for (const e of this.ents) if (e.owner === p.id && e.kind === 'unit' && !e.dead) this.refit(e);
       for (const e of this.ents) if (e.cargo) for (const v of e.cargo) if (v.owner === p.id) this.refit(v);
       this.events.push({ type: 'researched', owner: p.id, key, level: lvl });
@@ -583,6 +661,7 @@
         }
         case 'gather': this.gather(u, o); break;
         case 'build': this.construct(u, o); break;
+        case 'pump': this.pump(u, o); break;
         case 'board': {
           const t = this.byId.get(o.t);
           if (!t || t.cargo.length >= t.def.cap) { this.idle(u); break; }
@@ -618,6 +697,8 @@
       const b = this.byId.get(o.b);
       if (!b || b.owner !== u.owner || (b.built && b.hp >= b.maxHp)) {
         if (o.q.length) { o.b = o.q.shift(); u.path = null; u.repath = 0; return; }   // on to the next job
+        // whoever finishes a derrick stays on as its first crew
+        if (b && b.owner === u.owner && b.type === 'derrick' && b.crew.length < b.def.crew) { u.order = { type: 'pump', b: b.id }; u.path = null; return; }
         this.idle(u); this.autoGather(u); return;
       }
       if (this.rectDist(u.x, u.y, b) > 1.05) return this.goRect(u, b);
@@ -629,6 +710,27 @@
       p.cash -= cost; p.stats.spent += cost;
       b.hp = Math.min(b.maxHp, b.hp + b.maxHp / n);
       b.work = this.tick;
+    }
+    // Crewing a derrick: walk over, take one of its crew posts and stay there. A full derrick sends you back to the ore.
+    pump(u, o) {
+      const b = this.byId.get(o.b);
+      if (!b || b.owner !== u.owner || b.type !== 'derrick') { this.idle(u); this.autoGather(u); return; }
+      let k = b.crew.indexOf(u.id);
+      if (k < 0) {
+        if (this.rectDist(u.x, u.y, b) > 1.05) return this.goRect(u, b);
+        if (!b.built) { u.path = null; b.work = this.tick; return; }   // help finish it first
+        if (b.crew.length >= b.def.crew) { this.idle(u); this.autoGather(u); return; }
+        k = b.crew.push(u.id) - 1; u.path = null;
+      }
+      // posts: left side, right side, below
+      const post = [[b.tx - 0.45, b.ty + 1], [b.tx + b.w + 0.45, b.ty + 1], [b.tx + 1, b.ty + b.h + 0.45]][k % 3];
+      const f = this.blocked(post[0], post[1]) ? this.nearestFree(post[0], post[1]) : { x: post[0], y: post[1] };
+      if (Math.hypot(f.x - u.x, f.y - u.y) > 0.12) {
+        if (!u.path) { if (this.tick < u.repath) return; this.pathTo(u, { x0: f.x, y0: f.y, x1: f.x, y1: f.y }, 0, true); u.repath = this.tick + 10; }
+        this.follow(u);
+        return;
+      }
+      u.path = null; u.facing = Math.atan2(b.y - u.y, b.x - u.x);
     }
     advance(u, o) {
       if (!u.path) {
@@ -655,11 +757,12 @@
     }
     acquire(src, range) {
       let best = null, bs = 1e9;
-      const tm = this.teamOf, mine = tm[src.owner];
+      const tm = this.teamOf, mine = tm[src.owner], mn = src.def.minRange || 0, noAir = src.def.noAir;
       for (const e of this.ents) {
         if (e.owner < 0 || tm[e.owner] === mine || e.dead) continue;
+        if (noAir && e.kind === 'unit' && e.def.air) continue;
         const d = this.dist(src.x, src.y, e);
-        if (d > range || !this.canSee(src.owner, e)) continue;
+        if (d > range || d < mn || !this.canSee(src.owner, e)) continue;
         const s = d + (e.kind === 'building' ? (e.def.dmg ? 0 : 5) : (e.def.dmg ? 0 : 2));
         if (s < bs) { bs = s; best = e; }
       }
@@ -691,7 +794,7 @@
         const n = this.byId.get(o.node);
         if (!n) { o.phase = 'go'; return; }
         if (--o.t <= 0) {
-          const amt = Math.min(10, n.amount);
+          const amt = Math.min(u.def.carry || R.ORE_TRIP, n.amount);
           n.amount -= amt; u.carry = amt;
           if (n.amount <= 0) { n.dead = true; this.byId.delete(n.id); this.setBlock(n.tx, n.ty, 2, 2, 0); this.anyDead = true; }
           o.phase = 'back'; o.base = 0; u.path = null;
@@ -834,11 +937,16 @@
       if (b.queue.length && --b.queue[0].left <= 0) this.spawn(b, b.queue.shift().type);
       if (b.res && --b.res.left <= 0) { const k = b.res.key; b.res = null; this.applyResearch(p, k); }
       if (d.charge && b.charge < d.charge * TPS && ++b.charge >= d.charge * TPS) this.events.push({ type: 'charged', owner: b.owner, name: p.strike.name });
-      if (d.oilRate && this.tick % TPS === 0) { p.oil += d.oilRate; p.stats.oil += d.oilRate; }
+      if (d.oilRate && this.tick % TPS === 0) {
+        // only Workers still at their posts count; each one adds oilRate
+        b.crew = b.crew.filter(id => { const w = this.byId.get(id); return w && w.order.type === 'pump' && w.order.b === b.id; });
+        const flow = d.oilRate * b.crew.length;
+        p.oil += flow; p.stats.oil += flow;
+      }
       if (d.dmg) {
         if (b.cd > 0) b.cd--;
         let t = b.target ? this.byId.get(b.target) : null;
-        if (t && (this.dist(b.x, b.y, t) > d.range || !this.canSee(b.owner, t))) t = null;
+        if (t && (this.dist(b.x, b.y, t) > d.range || this.dist(b.x, b.y, t) < (d.minRange || 0) || !this.canSee(b.owner, t))) t = null;
         if (!t && (this.tick + b.id) % 6 === 0) t = this.acquire(b, d.range);
         b.target = t ? t.id : 0;
         if (t) { b.facing = Math.atan2(t.y - b.y, t.x - b.x); if (b.cd <= 0) this.fire(b, t); }
@@ -855,13 +963,52 @@
       const r = b.rally;
       if (r) {
         const n = r.node && this.byId.get(r.node);
-        if (n && type === 'worker') { u.order = { type: 'gather', node: n.id, phase: 'go', base: 0, t: 0 }; }
+        if (n && type === 'worker') u.order = n.type === 'derrick' ? { type: 'pump', b: n.id } : { type: 'gather', node: n.id, phase: 'go', base: 0, t: 0 };
         else {
           // fan arrivals out around the rally point instead of stacking them on it
           const k = b.rallyN = ((b.rallyN || 0) + 1) % 30, a = k * 2.4, d = 0.8 * Math.sqrt(k);
           this.orderMove([u], r.x + Math.cos(a) * d, r.y + Math.sin(a) * d, 'move');
         }
       } else this.autoGather(u);
+    }
+
+    // ---------- outposts ----------
+    // Every half second: count armed ground units beside each outpost, by team. One side alone first wears
+    // down anyone else's claim, then builds its own; at full strength the outpost is theirs. Two sides: contested, nothing moves.
+    updatePosts() {
+      const P = R.POST, tick = this.tick;
+      if (tick % 10 === 0) {
+        const rate = 10 / (P.capture * TPS);
+        for (const po of this.posts) {
+          if (po.holder >= 0 && !this.players[po.holder].alive) { po.holder = -1; po.prog = 0; po.capTeam = -1; }
+          const teams = new Map(), per = new Map();
+          for (const e of this.ents) {
+            if (e.kind !== 'unit' || e.dead || !e.def.dmg || e.def.air || e.chute) continue;
+            if (Math.abs(e.x - po.x) > P.radius || Math.abs(e.y - po.y) > P.radius || Math.hypot(e.x - po.x, e.y - po.y) > P.radius) continue;
+            const tm = this.teamOf[e.owner];
+            teams.set(tm, (teams.get(tm) || 0) + 1); per.set(e.owner, (per.get(e.owner) || 0) + 1);
+          }
+          po.contested = teams.size > 1;
+          if (teams.size !== 1) continue;
+          const team = teams.keys().next().value;
+          if (po.holder >= 0 && this.teamOf[po.holder] === team) { po.prog = 1; po.capTeam = team; continue; }
+          if (po.capTeam !== team) {
+            po.prog -= rate;
+            if (po.prog <= 0) {
+              po.prog = 0; po.capTeam = team;
+              if (po.holder >= 0) { this.events.push({ type: 'post', owner: po.holder, x: po.x, y: po.y, lost: true }); po.holder = -1; }
+            }
+          } else if ((po.prog += rate) >= 1) {
+            po.prog = 1;
+            // the player with the most units there takes it (lowest number on a tie)
+            let best = -1, bn = 0;
+            for (const [pid, k] of per) if (this.teamOf[pid] === team && (k > bn || (k === bn && pid < best))) { best = pid; bn = k; }
+            po.holder = best;
+            this.events.push({ type: 'post', owner: best, x: po.x, y: po.y, lost: false });
+          }
+        }
+      }
+      if (tick % TPS === 0) for (const po of this.posts) if (po.holder >= 0) { const p = this.players[po.holder]; p.cash += P.cash; p.stats.cash += P.cash; }
     }
 
     // ---------- per-tick systems ----------
@@ -871,7 +1018,7 @@
       for (let i = 0; i < us.length; i++) { const c = (us[i].y | 0) * W + (us[i].x | 0); nxt[i] = head[c]; head[c] = i; }
       for (let i = 0; i < us.length; i++) {
         const u = us[i];
-        if (u.order.type === 'gather') continue;
+        if (u.order.type === 'gather' || u.order.type === 'pump') continue;
         const cx = u.x | 0, cy = u.y | 0;
         for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) {
           const x = cx + ox, y = cy + oy;
@@ -879,7 +1026,7 @@
           for (let j = head[y * W + x]; j >= 0; j = nxt[j]) {
             if (j <= i) continue;
             const v = us[j];
-            if (v.order.type === 'gather' || !u.def.air !== !v.def.air) continue;
+            if (v.order.type === 'gather' || v.order.type === 'pump' || !u.def.air !== !v.def.air) continue;
             let dx = v.x - u.x, dy = v.y - u.y, d = Math.hypot(dx, dy);
             const min = u.def.r + v.def.r;
             if (d >= min) continue;
@@ -916,6 +1063,10 @@
         if (night > 0) r = Math.max(2, Math.round(r * (1 - night * (e.kind === 'building' ? R.NIGHT_SIGHT.building : R.NIGHT_SIGHT.unit))));
         reveal(this.players[e.owner], e.x | 0, e.y | 0, this.sightOffsets(r));
       }
+      for (const po of this.posts) if (po.holder >= 0) {
+        const r = Math.max(2, Math.round(R.POST.sight * (1 - night * R.NIGHT_SIGHT.building)));
+        reveal(this.players[po.holder], po.x | 0, po.y | 0, this.sightOffsets(r));
+      }
       // muzzle flashes since the last update: whoever was shot at sees where it came from
       const fl = this.flashes;
       for (let i = 0; i < fl.length; i += 3) reveal(this.players[fl[i + 2]], fl[i] | 0, fl[i + 1] | 0, this.sightOffsets(1));
@@ -949,9 +1100,11 @@
         if (e.cargo) h = (Math.imul(h, 31) + e.cargo.length) | 0;
         if (e.rank) h = (Math.imul(h, 31) + e.rank) | 0;
       }
+      for (const po of this.posts) h = (Math.imul(h, 31) + po.holder * 1000 + Math.round(po.prog * 100)) | 0;
       for (const p of this.players) {
         h = (Math.imul(h, 31) + Math.round(p.cash * 10) + Math.round(p.oil * 10)) | 0;
         h = (Math.imul(h, 31) + p.research.weapons + p.research.armor * 3 + p.research.doctrine * 9) | 0;
+        h = (Math.imul(h, 31) + p.research.mineral + p.research.petroleum * 3 + p.research.architects * 9 + p.research.fortify * 27) | 0;
       }
       return h >>> 0;
     }
@@ -969,6 +1122,7 @@
         else if (e.kind === 'building') this.updateBuilding(e);
       }
       this.separate(units);
+      if (this.posts.length) this.updatePosts();
       this.updateProjectiles();
       this.updateStrikes();
       if (this.anyDead) { this.ents = this.ents.filter(e => !e.dead); this.anyDead = false; }
