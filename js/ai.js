@@ -11,7 +11,10 @@
   const R = G.RTS;
 
   // posts: how many outposts it tries to hold. retreat: pull the attack back once it is down to this share of its strength.
+  // recruit: the gentlest opponent, for learning. minFloor keeps even a Rusher from attacking before then.
   const CFG = {
+    recruit: { period: 50, workers: 6, crew: 1, econ: 0, posts: 0, wave: 4, grow: 1, minTick: 12000, minFloor: 9000, queue: 1, food: 2, maxBar: 1, maxFac: 1, edge: 1.0, research: 0, silo: 0, retreat: 0.4,
+      order: [['barracks', 1], ['derrick', 1], ['factory', 1]] },
     easy: { period: 40, workers: 8, crew: 1, econ: 0, posts: 0, wave: 5, grow: 2, minTick: 8400, queue: 1, food: 2, maxBar: 1, maxFac: 1, edge: 1.0, research: 0, silo: 0, retreat: 0.3,
       order: [['barracks', 1], ['derrick', 1], ['factory', 1], ['derrick', 2], ['turret', 1]] },
     normal: { period: 20, workers: 12, crew: 2, econ: 2, posts: 1, wave: 7, grow: 3, minTick: 6000, queue: 1, food: 4, maxBar: 3, maxFac: 2, edge: 1.25, research: 3, silo: 19200, retreat: 0.35,
@@ -45,13 +48,14 @@
         c.order = c.order.filter(o => o[0] !== 'turret' && o[0] !== 'bunker');
         ins(c.order, 'factory', [['turret', 2], ['bunker', 1]]);
         c.order.push(['turret', 4], ['bunker', 3]);
+        c.maxSilo = 2;                 // dug in and rich: a second superweapon
       } },
     raider: { name: 'Raider', desc: 'sent fast squads after your Workers, derricks and outposts.',
       tune(c) { c.raid = true; c.posts += 1; c.minTick = Math.round(c.minTick * 0.85); c.wave = Math.max(4, c.wave - 1); c.maxFac += 1; } },
     tech: { name: 'Technologist', desc: 'researched everything, fielded elite units and raced for the superweapon.',
       tune(c) {
         c.minTick = Math.round(c.minTick * 1.2); c.research = 5; c.econ = Math.max(c.econ, 2);
-        if (c.silo) { c.silo = Math.round(c.silo * 0.6); c.siloArmy = 30; }
+        if (c.silo) { c.silo = Math.round(c.silo * 0.6); c.siloArmy = 30; c.maxSilo = 2; }
         c.order = c.order.filter(o => o[0] !== 'techlab');
         ins(c.order, 'factory', [['techlab', 1]]);
       } }
@@ -59,8 +63,10 @@
   R.AI_STYLE_ORDER = ['balanced', 'rusher', 'turtle', 'raider', 'tech'];
 
   R.AI = class {
-    // style: one of R.AI_STYLE_ORDER, or left out for a seeded random pick
-    constructor(sim, pid, difficulty, style) {
+    // style: one of R.AI_STYLE_ORDER, or left out for a seeded random pick.
+    // o.peace: ticks before it may attack or raid (a ceasefire). o.passive: never attacks, and keeps a small army (training mission).
+    constructor(sim, pid, difficulty, style, o) {
+      o = o || {};
       this.sim = sim; this.pid = pid;
       this.rnd = R.rng32(sim.seed ^ (0x9e3779b9 + pid));
       const pickStyle = R.AI_STYLE_ORDER[(this.rnd() * R.AI_STYLE_ORDER.length) | 0];
@@ -68,6 +74,9 @@
       const base = CFG[difficulty] || CFG.normal;
       const c = this.cfg = Object.assign({}, base, { order: base.order.map(o => o.slice()) });
       R.AI_STYLES[this.style].tune(c);
+      if (base.minFloor) c.minTick = Math.max(c.minTick, base.minFloor);
+      if (o.passive) { c.armyCap = 4; c.raid = false; c.posts = 0; c.silo = 0; }
+      this.peace = o.passive ? Infinity : Math.max(0, o.peace | 0);
       this.mix = MIX[this.style];
       this.wave = c.wave; this.squad = new Set(); this.attacking = false; this.peak = 0; this.calmUntil = 0;
       this.guards = new Map();                        // outpost id -> ids of the units sent to take and hold it
@@ -213,7 +222,7 @@
           // build order finished and cash piling up: a superweapon if rich enough, else more production
           const wantAir = U[p.unique2] && U[p.unique2].from === 'airfield' && sim.has(pid, 'techlab') && !cnt.airfield;
           // late in the game, with a real army in the field, save up for the superweapon
-          if (!planned && cfg.silo && !cnt.silo && sim.tick > cfg.silo && p.used >= (cfg.siloArmy || 60) && sim.has(pid, 'techlab')) {
+          if (!planned && cfg.silo && (cnt.silo || 0) < (cfg.maxSilo || 1) && sim.tick > cfg.silo && p.used >= (cfg.siloArmy || 60) && sim.has(pid, 'techlab')) {
             if (cash >= B.silo.cash && oil >= B.silo.oil) {
               const s = this.spot('silo', home.x - dx * 4, home.y - dy * 4, 14);
               if (s) { build('silo', s); planned = true; }
@@ -265,6 +274,7 @@
           if (pick === 'u2') pick = p.unique2; else if (pick === 'unique') pick = p.unique;
         }
         const d = U[pick];
+        if (cfg.armyCap && army.length >= cfg.armyCap) break;
         if (used + d.supply > p.cap || oil < (d.oil || 0) || (d.oil && oil - d.oil < oilReserve)) continue;
         if (cash - d.cash < reserve) {
           if (b.type === 'factory') reserve += d.cash;   // save up for armor instead of spending it all on infantry
@@ -279,7 +289,7 @@
       if (silo && foes.length) {
         // aim where the most enemy buildings sit close together
         let best = foes[0], bn = -1;
-        const rad = p.strike.radius + p.strike.spread;
+        const rad = R.strikeReach(p.strike);
         for (const f of foes) {
           let n = f.type === 'hq' ? 0.5 : 0;
           for (const g of foes) if (Math.hypot(g.x - f.x, g.y - f.y) <= rad) n++;
@@ -353,7 +363,7 @@
             if (t) this.cmd({ type: 'amove', ids: raiders.map(u => u.id), x: t.x, y: t.y });
             else { this.cmd({ type: 'move', ids: raiders.map(u => u.id), x: stage.x, y: stage.y }); this.raid.clear(); this.nextRaid = sim.tick + 30 * R.TPS; }
           }
-        } else if (!threat && sim.tick >= this.nextRaid) {
+        } else if (!threat && sim.tick >= this.nextRaid && sim.tick >= this.peace) {
           const fast = homeArmy.filter(u => u.def.speed >= 3.4 && u.def.dmg).slice(0, 6);
           const t = fast.length >= 3 && this.raidTarget(foes, home.x, home.y, 1e9);
           if (t) {
@@ -384,7 +394,7 @@
       for (const u of homeArmy) mySupply += u.def.supply;
       // only commit when the force is a match for the enemy army, or we are maxed / rich
       const ready = mySupply >= foeArmy * cfg.edge || p.used >= R.MAX_FOOD - 6 || cash > 2500;
-      if (!this.attacking && !threat && homeArmy.length >= this.wave && sim.tick >= cfg.minTick && sim.tick >= this.calmUntil && ready) {
+      if (!this.attacking && !threat && homeArmy.length >= this.wave && sim.tick >= cfg.minTick && sim.tick >= this.peace && sim.tick >= this.calmUntil && ready) {
         this.attacking = true; this.peak = 0;
         for (const u of homeArmy) this.squad.add(u.id);
       } else if (this.attacking && !threat && homeArmy.length >= Math.max(4, this.wave >> 1)) {

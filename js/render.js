@@ -16,14 +16,14 @@
   };
 
   // how much each battle sound heats up the music (music.js)
-  const HEAT = { shot: 0.012, cannon: 0.04, rocket: 0.035, arty: 0.05, flame: 0.02, boom: 0.06, die: 0.03, bigboom: 0.25, nuke: 1 };
+  const HEAT = { shot: 0.012, cannon: 0.04, rocket: 0.035, arty: 0.05, flame: 0.02, boom: 0.06, die: 0.03, bigboom: 0.25, nuke: 1, jet: 0.3 };
 
   R.Renderer = class {
     constructor(canvas, mm, sim, me) {
       this.cv = canvas; this.g = canvas.getContext('2d');
       this.mm = mm; this.mg = mm.getContext('2d');
       this.sim = sim; this.me = me;
-      this.cam = { x: 0, y: 0 }; this.fx = []; this.fxTop = []; this.pings = []; this.beacons = []; this.marks = []; this.time = 0; this.fogV = -1; this.frame = 0;
+      this.cam = { x: 0, y: 0 }; this.fx = []; this.fxTop = []; this.pings = []; this.beacons = []; this.marks = []; this.bombers = []; this.guide = null; this.simT = 0; this.time = 0; this.fogV = -1; this.frame = 0;
       this.pt = new R.Particles(sim.theme);   // debris, smoke and light (particles.js)
       this.wx = new R.Weather(sim);           // rain, snow, sandstorms, day and night (weather.js)
       this.trauma = 0;   // screen shake, 0..1: added by explosions, decays every frame. Cosmetic only, the sim never sees it.
@@ -203,9 +203,18 @@
         case 'boom': if (ev.look === 'flame') { if (seen(ev.x, ev.y)) { this.fx.push({ k: 'burn', x: ev.x, y: ev.y, size: ev.size, t: 0, life: 0.6 }); this.pt.light(ev.x * T, ev.y * T, ev.size * T * 2 + 30, R.LIGHT.fire, 0.6, 0.5); if (Math.random() < 0.5) this.pt.embers(ev.x * T, ev.y * T, 2, ev.size * T * 0.4); } break; }
           if (seen(ev.x, ev.y)) { this.fx.push({ k: 'boom', x: ev.x, y: ev.y, size: ev.size, t: 0, life: 0.35 });
             if (this.onScreen(ev.x, ev.y)) { if (ev.size > 0.5) this.pt.explode(ev.x * T, ev.y * T, ev.size, T); else { this.pt.light(ev.x * T, ev.y * T, 40, R.LIGHT.flash, 0.55, 0.15); this.pt.smoke(ev.x * T, ev.y * T, 1, 6, 80, 0.9); this.pt.sparks(ev.x * T, ev.y * T, 3, 120); } } if (ev.size > 0.5) { this.scorch(ev.x, ev.y, ev.size * 0.6); this.sfx('boom', ev.x, ev.y, 600); this.shake(ev.x, ev.y, 0.1 * ev.size); } } break;
-        case 'strike':      // superweapon inbound: everyone sees where it will land
-          this.marks.push({ x: ev.x, y: ev.y, r: ev.radius, t: 0, life: R.STRIKE_WARN / R.TPS + 0.3, col: s.players[ev.owner].color });
+        case 'strike': {    // superweapon inbound: everyone sees where it will land
+          // timed in sim ticks, so the countdown and the bomber keep pace with the game at any speed or paused
+          const t0 = s.tick, line = ev.line || 0;
+          this.marks.push({ x: ev.x, y: ev.y, r: line ? ev.radius - line / 2 : ev.radius, len: line, dx: ev.dx || 1, dy: ev.dy || 0, t0, end: t0 + R.STRIKE_WARN, col: s.players[ev.owner].color });
+          if (ev.look === 'bomb') {
+            // the bomber crosses the aim point as the middle bomb falls; tiles per tick from the bomb spacing
+            const mid = R.STRIKE_WARN + ev.gap * (ev.n - 1) / 2, speed = line / Math.max(1, ev.n - 1) / ev.gap;
+            this.bombers.push({ x: ev.x, y: ev.y, dx: ev.dx, dy: ev.dy, t0, mid, speed });
+            this.sfx('jet', ev.x, ev.y, 2500);
+          }
           break;
+        }
         case 'blast': {     // superweapon impact: drawn above the fog, so the attacker sees it land too
           const big = ev.look === 'nuke' || ev.look === 'beam';
           this.fxTop.push({ k: ev.look === 'flame' ? 'burn' : 'boom', x: ev.x, y: ev.y, size: ev.size * (big ? 1.25 : 1), t: 0, life: big ? 1.4 : ev.look === 'flame' ? 0.9 : 0.55 });
@@ -216,11 +225,11 @@
           else if (ev.look === 'flame') { this.pt.light(ev.x * T, ev.y * T, ev.size * T * 2.2, R.LIGHT.fire, 0.8, 0.9, true); this.pt.embers(ev.x * T, ev.y * T, 6, ev.size * T * 0.6, true); this.pt.smoke(ev.x * T, ev.y * T, 2, ev.size * T * 0.25, 45, 2.5, true); }
           else this.pt.explode(ev.x * T, ev.y * T, ev.size * 0.6, T, false, true);
           this.sfx(big ? 'nuke' : ev.look === 'flame' ? 'flame' : 'boom', ev.x, ev.y, big ? 2500 : 1000);
-          this.shake(ev.x, ev.y, big ? 0.95 : ev.look === 'flame' ? 0.08 : 0.28);
+          this.shake(ev.x, ev.y, big ? 0.95 : ev.look === 'flame' ? 0.08 : ev.look === 'bomb' ? 0.32 : 0.28);
           break;
         }
         case 'promote':
-          if (ev.owner === this.me) { this.fx.push({ k: 'promo', x: ev.x, y: ev.y, t: 0, life: 0.9 }); if (this.onScreen(ev.x, ev.y)) R.Snd.play('promo'); }
+          if (ev.owner === this.me) { this.fx.push({ k: 'promo', x: ev.x, y: ev.y, t: 0, life: 1.6, label: R.RANKS[ev.rank] + '!' }); if (this.onScreen(ev.x, ev.y)) R.Snd.play('promo'); }
           break;
         case 'death':
           if (seen(ev.x, ev.y)) {
@@ -641,6 +650,11 @@
         } else if (f.k === 'promo') {         // promotion: rising gold chevrons
           g.strokeStyle = `rgba(247,208,56,${1 - k})`; g.lineWidth = 2.5;
           for (let i = 0; i < 2; i++) { const y = f.y * T - 18 - 26 * k - i * 7; g.beginPath(); g.moveTo(f.x * T - 7, y); g.lineTo(f.x * T, y - 6); g.lineTo(f.x * T + 7, y); g.stroke(); }
+          if (f.label) {
+            g.globalAlpha = Math.min(1, 3 * (1 - k)); g.font = '800 14px sans-serif'; g.textAlign = 'center';
+            g.strokeStyle = '#0e1013'; g.lineWidth = 3; g.strokeText(f.label, f.x * T, f.y * T - 46 - 20 * k);
+            g.fillStyle = '#f7d038'; g.fillText(f.label, f.x * T, f.y * T - 46 - 20 * k); g.globalAlpha = 1;
+          }
         } else if (f.k === 'flash') {
           g.fillStyle = `rgba(255,220,130,${1 - k})`; g.beginPath(); g.arc(f.x * T, f.y * T, 9, 0, 7); g.fill();
         } else {
@@ -654,7 +668,7 @@
 
     draw(alpha, ui, dt) {
       const g = this.g, s = this.sim, me = s.players[this.me], W = s.W, cam = this.cam;
-      this.time += dt; this.frame++;
+      this.time += dt; this.frame++; this.simT = s.tick + alpha;
       // shake: offset grows with trauma squared, so small hits barely nudge and superweapons rattle the screen
       let sx = 0, sy = 0;
       if (this.trauma > 0) {
@@ -806,15 +820,13 @@
       this.pt.drawLights(g, dt, true);
       n = 0;
       for (const m of this.marks) {               // superweapon target: closing reticle and countdown
-        m.t += dt; if (m.t >= m.life) continue; this.marks[n++] = m;
-        const k = Math.min(1, m.t / (m.life - 0.3)), px = m.x * T, py = m.y * T, rr = m.r * T, fl = 0.55 + 0.45 * Math.sin(this.time * 14);
-        g.fillStyle = `rgba(255,40,30,${0.10 + 0.12 * fl})`; g.beginPath(); g.arc(px, py, rr, 0, 7); g.fill();
-        g.strokeStyle = `rgba(255,70,50,${0.6 + 0.4 * fl})`; g.lineWidth = 3; g.setLineDash([14, 9]); g.beginPath(); g.arc(px, py, rr, 0, 7); g.stroke(); g.setLineDash([]);
-        g.lineWidth = 2; g.beginPath(); g.arc(px, py, rr * (1 - k) + 6, 0, 7); g.stroke();
-        g.beginPath(); g.moveTo(px - rr, py); g.lineTo(px + rr, py); g.moveTo(px, py - rr); g.lineTo(px, py + rr); g.globalAlpha = 0.35; g.stroke(); g.globalAlpha = 1;
+        if (this.simT >= m.end + 6) continue; this.marks[n++] = m;
+        const k = Math.min(1, (this.simT - m.t0) / (m.end - m.t0)), px = m.x * T, py = m.y * T, rr = m.r * T, fl = 0.55 + 0.45 * Math.sin(this.time * 14);
+        const top = this.strikeZone(g, m, fl, k);
         g.fillStyle = m.col; g.strokeStyle = '#0e1013'; g.lineWidth = 3; g.font = '700 15px sans-serif'; g.textAlign = 'center';
-        const left = Math.max(0, m.life - 0.3 - m.t).toFixed(1);
-        g.strokeText(left, px, py - rr - 8); g.fillText(left, px, py - rr - 8);
+        const left = Math.max(0, (m.end - this.simT) / R.TPS).toFixed(1);
+        g.strokeText(left, px, py - top - 8); g.fillText(left, px, py - top - 8);
+        void rr;
       }
       this.marks.length = n;
       n = 0;
@@ -829,10 +841,22 @@
         g.globalAlpha = 1;
       }
       this.beacons.length = n;
-      if (ui.aim) {                               // choosing where to launch
-        g.fillStyle = 'rgba(255,60,40,.14)'; g.strokeStyle = '#ff5a4a'; g.lineWidth = 2;
-        g.beginPath(); g.arc(ui.aim.x * T, ui.aim.y * T, ui.aim.r * T, 0, 7); g.fill(); g.stroke();
+      n = 0;
+      for (const b of this.bombers) {             // stealth bomber on its run: above the fog, like the blasts
+        const e = this.simT - b.t0 - b.mid;
+        if (e > 140) continue; this.bombers[n++] = b;
+        this.drawBomber(g, b.x + b.dx * b.speed * e, b.y + b.dy * b.speed * e, Math.atan2(b.dy, b.dx));
       }
+      this.bombers.length = n;
+      if (ui.aim) {                               // choosing where to launch
+        const a = ui.aim;
+        if (a.len) this.strikeZone(g, { x: a.x, y: a.y, r: a.r, len: a.len, dx: a.dx, dy: a.dy }, 0, -1);
+        else {
+          g.fillStyle = 'rgba(255,60,40,.14)'; g.strokeStyle = '#ff5a4a'; g.lineWidth = 2;
+          g.beginPath(); g.arc(a.x * T, a.y * T, a.r * T, 0, 7); g.fill(); g.stroke();
+        }
+      }
+      if (this.guide) this.drawGuide(g, this.guide);
       n = 0;
       for (const p of this.pings) {
         p.t += dt; if (p.t >= 0.45) continue; this.pings[n++] = p;
@@ -849,7 +873,71 @@
         g.fillStyle = 'rgba(109,255,138,.12)'; g.strokeStyle = '#6dff8a'; g.lineWidth = 1;
         g.fillRect(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0); g.strokeRect(b.x0 + 0.5, b.y0 + 0.5, b.x1 - b.x0, b.y1 - b.y0);
       }
+      if (this.guide) this.drawGuideEdge(g, this.guide);
       if (this.frame % 4 === 0) this.drawMinimap(ui);
+    }
+
+    // A superweapon's target zone: a circle, or for a bombing run a long capsule along the flight path.
+    // k is how far the countdown has run (a reticle closes in), or -1 while aiming. Returns the height above the centre for a label.
+    strikeZone(g, m, fl, k) {
+      const px = m.x * T, py = m.y * T, rr = m.r * T, aiming = k < 0;
+      g.save(); g.translate(px, py);
+      if (m.len) g.rotate(Math.atan2(m.dy, m.dx));
+      const hl = (m.len || 0) * T / 2;
+      const zone = () => { g.beginPath(); if (hl) { g.arc(-hl, 0, rr, Math.PI / 2, Math.PI * 1.5); g.arc(hl, 0, rr, -Math.PI / 2, Math.PI / 2); g.closePath(); } else g.arc(0, 0, rr, 0, 7); };
+      if (aiming) { g.fillStyle = 'rgba(255,60,40,.14)'; g.strokeStyle = '#ff5a4a'; g.lineWidth = 2; zone(); g.fill(); g.stroke(); }
+      else {
+        g.fillStyle = `rgba(255,40,30,${0.10 + 0.12 * fl})`; zone(); g.fill();
+        g.strokeStyle = `rgba(255,70,50,${0.6 + 0.4 * fl})`; g.lineWidth = 3; g.setLineDash([14, 9]); zone(); g.stroke(); g.setLineDash([]);
+        g.lineWidth = 2;
+        if (hl) { const x = -hl - rr + (2 * hl + 2 * rr) * k; g.beginPath(); g.moveTo(x, -rr); g.lineTo(x, rr); g.stroke(); }
+        else { g.beginPath(); g.arc(0, 0, rr * (1 - k) + 6, 0, 7); g.stroke(); }
+      }
+      // arrows along a bombing run show which way the bomber flies
+      if (hl) {
+        g.fillStyle = 'rgba(255,90,74,.8)';
+        for (let i = -1; i <= 1; i++) { const x = i * hl * 0.6; g.beginPath(); g.moveTo(x + 9, 0); g.lineTo(x - 5, -7); g.lineTo(x - 5, 7); g.closePath(); g.fill(); }
+      } else if (!aiming) { g.beginPath(); g.moveTo(-rr, 0); g.lineTo(rr, 0); g.moveTo(0, -rr); g.lineTo(0, rr); g.globalAlpha = 0.35; g.stroke(); g.globalAlpha = 1; }
+      g.restore();
+      return hl ? Math.max(rr, Math.abs(Math.sin(Math.atan2(m.dy, m.dx))) * hl + rr * 0.6) : rr;
+    }
+    // Black flying-wing bomber seen from above, nose along +x after rotation, with its shadow on the ground below.
+    drawBomber(g, x, y, ang) {
+      const px = x * T, py = y * T;
+      if (!this.onScreen(x, y, 200)) return;
+      const wing = () => {
+        // swept leading edges, sawtooth trailing edge: wide and short, like the real thing
+        g.beginPath(); g.moveTo(30, 0);
+        g.lineTo(-16, 64); g.lineTo(-30, 46); g.lineTo(-18, 30); g.lineTo(-32, 13); g.lineTo(-22, 0);
+        g.lineTo(-32, -13); g.lineTo(-18, -30); g.lineTo(-30, -46); g.lineTo(-16, -64); g.closePath();
+      };
+      g.save(); g.translate(px + 34, py + 56); g.rotate(ang); g.fillStyle = 'rgba(0,0,0,.28)'; wing(); g.fill(); g.restore();   // shadow
+      g.save(); g.translate(px, py); g.rotate(ang);
+      g.fillStyle = '#16181c'; wing(); g.fill();
+      g.strokeStyle = '#59626e'; g.lineWidth = 2; g.stroke();
+      g.fillStyle = '#272b32'; g.beginPath(); g.moveTo(28, 0); g.lineTo(2, 15); g.lineTo(-16, 8); g.lineTo(-16, -8); g.lineTo(2, -15); g.closePath(); g.fill();   // raised centre body
+      g.fillStyle = '#21252b'; for (const k of [-1, 1]) { g.beginPath(); g.ellipse(-8, k * 20, 6, 3, 0, 0, 7); g.fill(); }                                         // engine intakes
+      g.fillStyle = '#4b5d72'; g.beginPath(); g.moveTo(22, 0); g.lineTo(14, 6); g.lineTo(12, -6); g.closePath(); g.fill();                                       // cockpit glass
+      g.fillStyle = 'rgba(255,255,255,.07)'; g.beginPath(); g.moveTo(30, 0); g.lineTo(-16, 64); g.lineTo(-12, 50); g.closePath(); g.fill();
+      g.restore();
+    }
+    // Pointer for the training mission: a bouncing arrow over the target, and an arrow at the screen edge while it is off screen.
+    drawGuide(g, gd) {
+      if (!this.onScreen(gd.x, gd.y, -40)) return;
+      const px = gd.x * T, py = gd.y * T - 34 - 8 * Math.abs(Math.sin(this.time * 4));
+      g.fillStyle = '#ffd84a'; g.strokeStyle = '#0e1013'; g.lineWidth = 2.5;
+      g.beginPath(); g.moveTo(px, py + 18); g.lineTo(px - 13, py); g.lineTo(px - 5, py); g.lineTo(px - 5, py - 16); g.lineTo(px + 5, py - 16); g.lineTo(px + 5, py); g.lineTo(px + 13, py); g.closePath(); g.stroke(); g.fill();
+      if (gd.label) { g.font = '700 13px sans-serif'; g.textAlign = 'center'; g.lineWidth = 3; g.strokeText(gd.label, px, py - 24); g.fillText(gd.label, px, py - 24); }
+    }
+    drawGuideEdge(g, gd) {
+      if (this.onScreen(gd.x, gd.y, -40)) return;
+      const cx = this.vw / 2, cy = (this.vh - 240) / 2 + 40, dx = gd.x * T - this.cam.x - cx, dy = gd.y * T - this.cam.y - cy;
+      const a = Math.atan2(dy, dx), sx = Math.min((cx - 40) / Math.abs(Math.cos(a) || 1e-6), (cy - 70) / Math.abs(Math.sin(a) || 1e-6));
+      const x = cx + Math.cos(a) * sx, y = cy + Math.sin(a) * sx, pulse = 1 + 0.12 * Math.sin(this.time * 6);
+      g.save(); g.translate(x, y); g.rotate(a); g.scale(pulse, pulse);
+      g.fillStyle = '#ffd84a'; g.strokeStyle = '#0e1013'; g.lineWidth = 2.5;
+      g.beginPath(); g.moveTo(22, 0); g.lineTo(-6, -15); g.lineTo(-6, 15); g.closePath(); g.stroke(); g.fill();
+      g.restore();
     }
 
     drawMinimap(ui) {

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Risk Taking Strategy</title>
 <!-- ?v= on every file: change it on each release so browsers fetch the new version instead of a cached one -->
-<link rel="stylesheet" href="css/style.css?v=20261219b">
+<link rel="stylesheet" href="css/style.css?v=20261219c">
 </head>
 <body>
 <canvas id="game"></canvas>
@@ -16,10 +16,16 @@
   <span class="res food" title="Food — used / available. Build Farms for more.">Food <b id="r-food">0 / 0</b></span>
   <span class="spacer"></span>
   <span id="rp" class="hidden"><button data-s="1" class="on">1×</button><button data-s="2">2×</button><button data-s="4">4×</button><button data-s="8">8×</button><button id="rp-view">Viewing</button></span>
+  <span id="spd" class="hidden" title="Game speed (- and + keys)"><button data-v="0.5">Slow</button><button data-v="1" class="on">Normal</button><button data-v="1.5">Fast</button><button data-v="2">Faster</button></span>
   <span id="clock">0:00</span>
-  <button id="btn-pause">Pause (P)</button>
+  <button id="btn-pause" class="tb">Pause (P)</button>
+  <button id="btn-menu" class="tb">Menu (Esc)</button>
 </div>
 <div id="msg"></div>
+<div id="banner" class="hidden"></div>
+<div id="pausebar" class="hidden"><b>Paused</b> You can still look around, select units and give orders. They carry them out when you press <kbd>P</kbd> again.</div>
+<div id="obj" class="ingame hidden"></div>
+<div id="hint" class="ingame hidden"><b>Tip</b><p></p><div><button data-a="ok">Got it</button><button data-a="off">Turn off tips</button></div></div>
 <div id="tip" class="hidden"></div>
 <div id="netwait" class="hidden"></div>
 <div id="chat" class="ingame">
@@ -40,17 +46,28 @@
     <div id="factions"></div>
     <h2>Battlefield</h2>
     <div id="themes" class="seg"></div>
-    <div id="modes" class="tabs"><button data-m="sp">vs Computer</button><button data-m="mp">Multiplayer</button><button data-m="rp">Replays</button></div>
+    <div id="modes" class="tabs"><button data-m="sp">vs Computer</button><button data-m="ch">Challenges</button><button data-m="mp">Multiplayer</button><button data-m="rp">Replays</button></div>
     <div id="pane-sp">
+      <div id="bootcamp"><div><b>New to strategy games?</b><span class="dim">Boot Camp walks you through your first battle, one step at a time. About 10 minutes.</span></div><button id="bc-start">Start Boot Camp</button></div>
       <div id="matches" class="seg">
         <button data-k="duel">Duel</button><button data-k="ally">2 v 2 with an ally</button><button data-k="ffa">4-way free-for-all</button>
       </div>
-      <br>
-      <div id="diffs" class="seg">
-        <button data-d="easy">Easy</button><button data-d="normal">Normal</button><button data-d="hard">Hard</button>
-      </div>
+      <div class="opt"><span class="dim">Difficulty</span><div id="diffs" class="seg">
+        <button data-d="recruit" title="Gentle: slow to build, small attacks, nothing before 7 minutes">Recruit</button><button data-d="easy">Easy</button><button data-d="normal">Normal</button><button data-d="hard">Hard</button>
+      </div></div>
+      <div class="opt"><span class="dim">Computer style</span><div id="styles" class="seg"></div></div>
+      <div class="opt"><span class="dim">Ceasefire</span><div id="peaces" class="seg" title="The computer will not attack until the ceasefire ends. You can still attack it.">
+        <button data-p="0">None</button><button data-p="5">5 min</button><button data-p="10">10 min</button><button data-p="20">20 min</button>
+      </div></div>
+      <p id="style-note" class="dim"></p>
       <p id="best" class="dim"></p>
       <button id="start" class="primary">Deploy</button>
+    </div>
+    <div id="pane-ch" class="hidden">
+      <p class="dim">Short battles with a twist. You play your chosen faction on your chosen battlefield.</p>
+      <div id="ch-list"></div>
+      <h2>Medals <span id="medal-count"></span></h2>
+      <div id="medals"></div>
     </div>
     <div id="pane-mp" class="hidden">
       <div id="mp-solo" class="hidden">
@@ -81,7 +98,7 @@
       <p id="rp-status" class="dim"></p>
     </div>
     <h2>Settings</h2>
-    <div class="settings seg"><button data-opt="music">Music</button><button data-opt="sfx">Sound effects</button><button data-opt="voices">Voices</button><button data-opt="fx">Visual effects</button><button data-opt="weather">Weather &amp; night</button></div>
+    <div class="settings seg"><button data-opt="music">Music</button><button data-opt="sfx">Sound effects</button><button data-opt="voices">Voices</button><button data-opt="fx">Visual effects</button><button data-opt="weather">Weather &amp; night</button><button data-opt="hints">Tips</button></div>
     <p class="settings-note dim"></p>
     <div class="help">
       <div><b>Select</b> click or drag · double-click selects a unit type</div>
@@ -92,7 +109,9 @@
       <div><b>Airlift</b> right-click a transport with infantry to board · U, then click to paradrop</div>
       <div><b>Rally point</b> select a production building, right-click the map</div>
       <div><b>Camera</b> arrow keys, screen edges, minimap</div>
-      <div><b>Sound</b> M mutes everything · settings above or in the menu (P)</div>
+      <div><b>Pause</b> P pauses; you can still give orders · Esc opens the menu</div>
+      <div><b>Speed</b> - and + slow down or speed up the battle (vs Computer)</div>
+      <div><b>Sound</b> M mutes everything · settings above or in the menu (Esc)</div>
       <div><b>Groups</b> Ctrl+1–9 to save, 1–9 to recall</div>
       <div><b>Research</b> select a Tech Lab to buy upgrades</div>
       <div><b>Superweapon</b> build it, wait for the charge, L then click</div>
@@ -108,7 +127,7 @@
     <p id="pause-note" class="dim"></p>
     <button id="resume" class="primary">Resume</button>
     <h2>Settings</h2>
-    <div class="settings seg"><button data-opt="music">Music</button><button data-opt="sfx">Sound effects</button><button data-opt="voices">Voices</button><button data-opt="fx">Visual effects</button><button data-opt="weather">Weather &amp; night</button></div>
+    <div class="settings seg"><button data-opt="music">Music</button><button data-opt="sfx">Sound effects</button><button data-opt="voices">Voices</button><button data-opt="fx">Visual effects</button><button data-opt="weather">Weather &amp; night</button><button data-opt="hints">Tips</button></div>
     <p class="settings-note dim"></p>
     <button id="quit">Quit to menu</button>
   </div>
@@ -125,18 +144,19 @@
   </div>
 </div>
 
-<script src="js/data.js?v=20261219b"></script>
-<script src="js/voice-lines.js?v=20261219b"></script>
-<script src="js/sim.js?v=20261219b"></script>
-<script src="js/ai.js?v=20261219b"></script>
-<script src="js/net.js?v=20261219b"></script>
-<script src="js/sound.js?v=20261219b"></script>
-<script src="js/music.js?v=20261219b"></script>
-<script src="js/particles.js?v=20261219b"></script>
-<script src="js/weather.js?v=20261219b"></script>
-<script src="js/render.js?v=20261219b"></script>
-<script src="js/icons.js?v=20261219b"></script>
-<script src="js/game.js?v=20261219b"></script>
-<script src="js/main.js?v=20261219b"></script>
+<script src="js/data.js?v=20261219c"></script>
+<script src="js/voice-lines.js?v=20261219c"></script>
+<script src="js/sim.js?v=20261219c"></script>
+<script src="js/ai.js?v=20261219c"></script>
+<script src="js/net.js?v=20261219c"></script>
+<script src="js/sound.js?v=20261219c"></script>
+<script src="js/music.js?v=20261219c"></script>
+<script src="js/particles.js?v=20261219c"></script>
+<script src="js/weather.js?v=20261219c"></script>
+<script src="js/render.js?v=20261219c"></script>
+<script src="js/icons.js?v=20261219c"></script>
+<script src="js/game.js?v=20261219c"></script>
+<script src="js/coach.js?v=20261219c"></script>
+<script src="js/main.js?v=20261219c"></script>
 </body>
 </html>

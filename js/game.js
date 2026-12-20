@@ -11,33 +11,39 @@
     sim: null, bots: [], replay: null, log: [], rend: null, me: 0, running: false, paused: false, over: false,
     net: null, sel: [], groups: {}, mode: null, box: null, alert: null, lastAlertTick: -999,
     mouse: { x: 0, y: 0, inside: false, down: false, sx: 0, sy: 0 }, keys: {},
-    acc: 0, last: 0, cardKey: '', hudTick: 0, msgT: 0, lastGroup: { k: '', t: 0 }, mmDrag: false, onEnd: null
+    acc: 0, speed: 1, menu: false, last: 0, cardKey: '', hudTick: 0, msgT: 0, lastGroup: { k: '', t: 0 }, mmDrag: false, onEnd: null
   };
   const cv = $('game'), mm = $('minimap');
 
-  // o: { seed, theme, players: [{ faction, team, ai: difficulty|null, name }], me }
+  // o: { seed, theme, players: [{ faction, team, ai: difficulty|null, name, style?, peace?, passive?, ban? }], me, scenario? }
   //    + net (multiplayer), or replay: a recorded match to play back, or ff: ticks to fast-forward (testing)
+  //    style: the computer's style; peace: ticks before it may attack; passive: it never attacks; ban: buildings this player may not build.
+  //    scenario: a training mission or challenge (coach.js), which can change the starting position.
   game.start = function (o) {
     this.opts = o; this.net = o.net || null; this.me = o.me || 0;
-    const sim = this.sim = new R.Sim({ seed: o.seed, theme: o.theme, players: o.players.map(p => ({ faction: p.faction, team: p.team, ai: !!p.ai, name: p.name })) });
+    const sim = this.sim = new R.Sim({ seed: o.seed, theme: o.theme, players: o.players.map(p => ({ faction: p.faction, team: p.team, ai: !!p.ai, name: p.name, ban: p.ban })) });
+    const sc = R.SCENARIOS && R.SCENARIOS[o.scenario];
+    if (sc && sc.setup) { sc.setup(sim, this.me); sim.recalc(); sim.updateFog(); }
     // computer players think on this machine. In multiplayer every client runs the same ones and reaches the same decisions.
-    this.bots = o.players.map((p, i) => p.ai ? new R.AI(sim, i, p.ai) : null).filter(Boolean);
+    this.bots = o.players.map((p, i) => p.ai ? new R.AI(sim, i, p.ai, p.style, { peace: p.peace, passive: p.passive }) : null).filter(Boolean);
     this.replay = o.replay ? { log: o.replay.log, i: 0, speed: 1, end: o.replay.ticks } : null;
     this.log = [];                                  // every command with the tick it was applied on: the replay
     if (o.net) { o.net.pre = () => { for (const b of this.bots) b.update(); }; o.net.onCmd = c => this.log.push([sim.tick, c]); }
     if (this.rend) this.rend.dispose();
     this.rend = new R.Renderer(cv, mm, sim, this.me);
     this.sel = []; this.groups = {}; this.mode = null; this.box = null; this.alert = null; this.lastAlertTick = -999;
-    this.paused = false; this.over = false; this.acc = 0; this.cardKey = ''; this.keys = {}; this.hudTick = 5; this.outSeen = false;
+    this.paused = false; this.menu = false; this.over = false; this.acc = 0; this.speed = 1; this.cardKey = ''; this.keys = {}; this.hudTick = 5; this.outSeen = false;
     this.dark = undefined; this.spam = { key: '', at: 0, n: 0 }; this.quipAt = {}; this.idleRuns = 0; this.idleCheck = 0;
     for (let i = 0; i < (o.ff || 0) && !o.net && sim.winner < 0; i++) { localTick(); sim.events.length = 0; }
     this.rend.center(sim.players[this.me].home.x, sim.players[this.me].home.y + 1.5);
-    $('pause').classList.add('hidden');
+    $('pause').classList.add('hidden'); $('pausebar').classList.add('hidden'); $('banner').className = 'hidden';
     $('pause-title').textContent = o.net ? 'Menu' : 'Paused';
-    $('btn-pause').textContent = o.net ? 'Menu (P)' : 'Pause (P)';
+    $('btn-pause').classList.toggle('hidden', !!o.net || !!this.replay);
     $('pause-note').textContent = o.net ? 'The battle continues while this menu is open. Quitting surrenders the match.' : '';
     $('quit').textContent = o.net ? 'Surrender and quit' : 'Quit to menu';
     $('rp').classList.toggle('hidden', !this.replay);
+    $('spd').classList.toggle('hidden', !!o.net || !!this.replay);
+    this.setSpeed(1);
     for (const b of $('rp').querySelectorAll('[data-s]')) b.classList.toggle('on', b.dataset.s === '1');
     $('chat-log').innerHTML = ''; this.chatClose(); this.wait(null);
     if (this.replay) this.view(this.me);
@@ -46,7 +52,28 @@
       : `${mine.name}${allies.length ? ' with ' + allies.map(p => p.name).join(', ') : ''} vs ${foes.map(p => p.name).join(', ')} — destroy every enemy building.`);
     Snd.say('Command link established.', 'eva');
     R.Music.start(sim.players[this.me].faction);
+    if (R.Coach) R.Coach.start(this);
     if (!this.running) { this.running = true; this.last = performance.now(); requestAnimationFrame(frame); }
+  };
+  // End the match now with a result the sim did not decide: a challenge won or failed.
+  game.finish = function (won, note) {
+    if (this.over) return;
+    this.over = true; this.mode = null; this.chatClose(); this.paused = false; $('pausebar').classList.add('hidden');
+    if (this.onEnd) this.onEnd(won, note);
+  };
+  // Single player only: how fast the battle runs. The sim is unchanged, it just takes more or fewer steps per second.
+  game.SPEEDS = [0.5, 1, 1.5, 2];
+  game.setSpeed = function (v) {
+    this.speed = v;
+    for (const b of $('spd').querySelectorAll('[data-v]')) b.classList.toggle('on', +b.dataset.v === v);
+  };
+  // A big announcement across the middle of the screen for the moments that matter.
+  game.banner = function (text, sub, color) {
+    const el = $('banner');
+    el.innerHTML = `<b>${esc(text)}</b>${sub ? `<span>${esc(sub)}</span>` : ''}`;
+    el.style.setProperty('--c', color || '#ffd84a');
+    el.className = ''; void el.offsetWidth; el.className = 'show';
+    clearTimeout(this.bannerT); this.bannerT = setTimeout(() => { el.className = 'hidden'; }, 2600);
   };
   // one tick of a local (single-player or replay) match
   function localTick() {
@@ -60,7 +87,12 @@
   // Everything needed to play this match back: same seed, same players, same commands on the same ticks.
   game.replayData = function () {
     const o = this.opts;
-    return { v: R.REPLAY_V, date: Date.now(), seed: o.seed, theme: this.sim.theme, players: o.players.map(p => ({ faction: p.faction, team: p.team, ai: p.ai || null, name: p.name || '' })),
+    const keep = p => {
+      const r = { faction: p.faction, team: p.team, ai: p.ai || null, name: p.name || '' };
+      for (const k of ['style', 'peace', 'passive', 'ban']) if (p[k]) r[k] = p[k];
+      return r;
+    };
+    return { v: R.REPLAY_V, date: Date.now(), seed: o.seed, theme: this.sim.theme, players: o.players.map(keep), scenario: o.scenario || undefined,
       me: this.me, ticks: this.sim.tick, winner: this.sim.winner, log: this.log };
   };
   // ----- troop chatter (voice-lines.js) -----
@@ -419,10 +451,15 @@
     game.keys[k] = true;
     if (k.startsWith('Arrow') || k === ' ') e.preventDefault();
     if (e.repeat) return;
-    if (k === 'p') return game.togglePause();
+    if (game.menu) { if (k === 'Escape' || k === 'p') game.closeMenu(); return; }
+    if (k === 'p') return game.net || game.replay ? game.openMenu() : game.togglePause();
+    if (k === 'F10') { e.preventDefault(); return game.openMenu(); }
     if (k === 'Enter') { e.preventDefault(); return game.chatOpen(); }
-    if (game.paused && !game.net) { if (k === 'Escape') game.togglePause(); return; }
-    if (k === 'Escape') { if (game.mode) game.mode = null; else game.sel = []; return; }
+    if (k === 'Escape') { if (game.mode) game.mode = null; else if (game.sel.length) game.sel = []; else game.openMenu(); return; }
+    if ((k === '-' || k === '=' || k === '+') && !game.net && !game.replay) {
+      const i = game.SPEEDS.indexOf(game.speed), j = Math.max(0, Math.min(game.SPEEDS.length - 1, i + (k === '-' ? -1 : 1)));
+      game.setSpeed(game.SPEEDS[j]); return game.say('Game speed ' + game.SPEEDS[j] + '×');
+    }
     if (k === 'm') { const t = Snd.toggleMute(); R.settingsUI(); return game.say(t); }
     if (k >= '0' && k <= '9') {
       if (e.ctrlKey || e.metaKey || e.altKey) { game.groups[k] = game.ownUnits().map(u => u.id); e.preventDefault(); return game.say('Group ' + k + ' set'); }
@@ -448,11 +485,19 @@
   window.addEventListener('blur', () => { game.keys = {}; game.mouse.inside = false; game.mouse.down = false; game.box = null; });
   window.addEventListener('resize', () => { if (game.rend) game.rend.resize(); });
 
+  // P: a tactical pause. The battle stops but you can still look around, select and give orders;
+  // they are carried out when you resume. Not in multiplayer, where the battle never stops.
   game.togglePause = function () {
-    if (this.over) return;
+    if (this.over || this.net || this.replay) return;
     this.paused = !this.paused;
-    $('pause').classList.toggle('hidden', !this.paused);
+    $('pausebar').classList.toggle('hidden', !this.paused);
+    $('btn-pause').textContent = this.paused ? 'Resume (P)' : 'Pause (P)';
+    $('btn-pause').classList.toggle('on', this.paused);
   };
+  // the menu with settings and Quit; in single player the battle waits while it is open
+  game.openMenu = function () { if (this.over) return; this.menu = true; $('pause').classList.remove('hidden'); };
+  game.closeMenu = function () { this.menu = false; $('pause').classList.add('hidden'); };
+  $('spd').addEventListener('click', e => { const b = e.target.closest('[data-v]'); if (b) game.setSpeed(+b.dataset.v); });
 
   // ----- HUD -----
   function hud() {
@@ -552,6 +597,7 @@
   function events() {
     const s = game.sim;
     for (const ev of s.events) {
+      if (R.Coach) R.Coach.event(game, ev);
       if (ev.type === 'msg') {
         if (ev.player === game.me) {
           game.say(ev.text, true);
@@ -564,7 +610,7 @@
         const mine = s.teamOf[ev.owner] === s.teamOf[game.me], you = ev.owner === game.me;
         const who = you ? 'You' : game.pname(ev.owner);
         game.say(`${who} ${ev.lost ? 'lost' : 'captured'} an outpost`, ev.lost ? mine : !mine);
-        if (you) Snd.play(ev.lost ? 'alert' : 'done');
+        if (you) { Snd.play(ev.lost ? 'alert' : 'done'); game.banner(ev.lost ? 'Outpost lost' : 'Outpost captured', ev.lost ? 'Retake it to get the income back' : `+$${R.POST.cash} / sec`, ev.lost ? '#ff7b72' : '#6dff8a'); }
         if (ev.lost && you) game.alert = { x: ev.x, y: ev.y, t: 4 };
       }
       else if (ev.type === 'built') {
@@ -574,7 +620,7 @@
       else if (ev.type === 'jump') { /* drawn from unit state */ }
       else if (ev.type === 'trained') { if (ev.owner === game.me) { Snd.play('unit'); Snd.say('Unit ready.', 'eva'); } }
       else if (ev.type === 'researched') { if (ev.owner === game.me) { game.say((ev.key === 'doctrine' ? s.players[game.me].doctrine.name : R.RESEARCH[ev.key].name + ' ' + ['', 'I', 'II'][ev.level]) + ' researched'); Snd.play('done'); Snd.say('Research complete.', 'eva'); } }
-      else if (ev.type === 'charged') { if (ev.owner === game.me) { game.say(ev.name + ' is ready to launch'); Snd.play('done'); Snd.say('Superweapon ready.', 'eva'); } }
+      else if (ev.type === 'charged') { if (ev.owner === game.me) { game.say(ev.name + ' is ready to launch'); game.banner(ev.name + ' ready', 'Select it and press L, then click the target'); Snd.play('done'); Snd.say('Superweapon ready.', 'eva'); } }
       else if (ev.type === 'strike') {
         const foe = s.hostile(game.me, ev.owner);
         game.say(`${ev.name} launched by ${game.pname(ev.owner)}!` + (foe ? ' (Space to jump there)' : ''), foe);
@@ -584,7 +630,11 @@
         game.rend.onEvent(ev);
       }
       else if (ev.type === 'out') {
-        if (s.winner < 0 && s.players.length > 2) game.say(`${game.pname(ev.player)} has been eliminated`, ev.player === game.me || !s.hostile(game.me, ev.player));
+        if (s.winner < 0 && s.players.length > 2) {
+          const bad = ev.player === game.me || !s.hostile(game.me, ev.player);
+          game.say(`${game.pname(ev.player)} has been eliminated`, bad);
+          game.banner(ev.player === game.me ? 'You have been eliminated' : game.pname(ev.player) + ' eliminated', '', bad ? '#ff7b72' : s.players[ev.player].color);
+        }
       }
       else {
         if (ev.type === 'promote' && ev.owner === game.me) game.quip('promote', 8);
@@ -629,14 +679,15 @@
     requestAnimationFrame(frame);
     const dt = Math.max(0, Math.min(0.1, (ts - game.last) / 1000)); game.last = ts;
     const s = game.sim, r = game.rend;
-    R.Music.setPaused(game.paused && !game.net);
-    if (!game.over && (game.net || !game.paused)) {
+    const halted = !game.net && (game.paused || game.menu);
+    R.Music.setPaused(halted);
+    if (!game.over && !halted) {
       if (game.net) {                      // multiplayer: ticks are released by the server's turn clock
         game.net.advance(s, dt, events);
         game.acc = Math.min(1 / TPS, game.net.acc);
       } else {
-        const rp = game.replay, max = rp ? 5 * rp.speed : 5;
-        game.acc += dt * (rp ? rp.speed : 1);
+        const rp = game.replay, sp = rp ? rp.speed : game.speed, max = Math.ceil(5 * sp);
+        game.acc += dt * sp;
         let n = 0;
         while (game.acc >= 1 / TPS && n < max && s.winner < 0 && !(rp && s.tick >= rp.end)) {
           localTick(); events();
@@ -645,6 +696,8 @@
         if (n === max) game.acc = 0;
       }
       checkEnd();
+    }
+    if (!game.over && !game.menu) {        // the camera still moves during a tactical pause
       // camera scroll: arrow keys + screen edges
       const k = game.keys, m = game.mouse, sp = 900 * dt, edge = m.inside && !m.down && !game.mmDrag;
       if (k.ArrowLeft || (edge && m.x <= 3)) r.cam.x -= sp;
@@ -658,8 +711,15 @@
     if (game.msgT > 0 && (game.msgT -= dt) <= 0) $('msg').classList.remove('show');
     cv.style.cursor = game.mode ? 'crosshair' : 'default';
     let aim = null;
-    if (game.mode === 'strike') { const w = game.world(), k = s.players[game.me].strike; aim = { x: w.x, y: w.y, r: k.radius + k.spread }; }
-    r.draw((game.paused && !game.net) || game.over ? 1 : Math.min(1, game.acc * TPS), { sel: new Set(game.sel), box: game.box, ghost: game.ghost(), alert: game.alert, aim }, dt);
-    if (++game.hudTick % 6 === 0) hud();
+    if (game.mode === 'strike') {
+      const w = game.world(), k = s.players[game.me].strike, b = game.single();
+      aim = { x: w.x, y: w.y, r: R.strikeReach(k) };
+      if (k.line && b) {   // a bombing run: a strip along the line from the launching building
+        const dl = Math.hypot(w.x - b.x, w.y - b.y) || 1;
+        aim = { x: w.x, y: w.y, r: k.radius, len: k.line, dx: (w.x - b.x) / dl, dy: (w.y - b.y) / dl };
+      }
+    }
+    r.draw(halted || game.over ? 1 : Math.min(1, game.acc * TPS), { sel: new Set(game.sel), box: game.box, ghost: game.ghost(), alert: game.alert, aim }, dt);
+    if (++game.hudTick % 6 === 0) { hud(); if (R.Coach) R.Coach.tick(game); }
   }
 })();

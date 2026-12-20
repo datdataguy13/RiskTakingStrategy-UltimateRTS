@@ -10,7 +10,9 @@ No install and no build step. It is plain HTML, CSS and JavaScript.
 
 That site is the game against computer players, plus replays. Multiplayer needs the game server, which is hosted separately (see Hosting).
 
-- **vs Computer:** open `index.html` in Chrome. Choose a duel, a 2 v 2 with a computer ally, or a 4-way free-for-all.
+- **New to strategy games?** Press **Start Boot Camp** on the main menu. It walks you through your first battle one step at a time, with an arrow pointing at what to click.
+- **vs Computer:** open `index.html` in Chrome. Choose a duel, a 2 v 2 with a computer ally, or a 4-way free-for-all, then the difficulty, the computer's style and an optional ceasefire.
+- **Challenges:** short battles with a twist, on the Challenges tab (below).
 - **Multiplayer on the same network:** run `node server.js` and open the address it prints in Chrome on each computer. One player hosts and gets a 4-letter code; the others join with it. If port 8080 is taken, use `PORT=8081 node server.js`.
 - **Multiplayer over the internet:** put the server on a web host (below) and send your friends the link.
 
@@ -45,9 +47,30 @@ Run exactly one instance. Rooms live in that process's memory, so two instances 
 | People's Vanguard | Cheap, fast to build, rifles train in pairs, Barrage rocket artillery. Units are fragile. |
 | Jade Dragon Republic | Industry and numbers: buildings are cheap and go up fast, massed infantry and tanks hit harder, Fire Dragon flamethrower tank. Vehicles burn more oil. |
 
+## Playing at your own pace
+
+- **Pause:** `P` pauses the battle. You can still scroll, select and give orders while it is paused; they are carried out when you press `P` again. `Esc` (with nothing selected) opens the menu.
+- **Game speed:** Slow, Normal, Fast or Faster, from the top bar or with `-` and `+`. Against the computer only; multiplayer runs at one speed for everyone.
+- **Recruit difficulty:** the gentlest computer. It builds slowly, attacks with small groups and never before seven and a half minutes.
+- **Ceasefire:** 5, 10 or 20 minutes in which the computer will not attack you (you can still attack it). A countdown shows how long is left.
+- **Tips:** if you get stuck, a tip box suggests what to do next: build a Farm when food runs out, crew an idle derrick, spend a pile of cash, research at an idle Tech Lab. It also warns you when an enemy force is approaching your base. Turn tips off in Settings.
+
+## Challenges and medals
+
+| Challenge | Goal |
+|---|---|
+| Hold the Line | survive 8 minutes against a Hard Rusher, starting with a fortified base |
+| Blitz | destroy an Easy computer in under 12 minutes |
+| Boots on the Ground | beat an Easy computer without a War Factory or Airfield |
+| Oil Baron | pump 2,500 oil in 12 minutes (the computer holds off for the first 8) |
+| King of the Hill | hold every outpost at once for 60 seconds against a Normal Raider |
+| Superpower | destroy 6 enemy buildings with superweapon strikes, starting with one half charged |
+
+Medals are earned for finishing Boot Camp, each challenge, winning with each faction, beating Normal and Hard, an S grade, a win without losing a building, a win in under 10 minutes, and more. They are listed on the Challenges tab and saved in your browser.
+
 ## Computer players
 
-Each computer player picks a style at the start of a match, and the end screen tells you which one you faced:
+Each computer player picks a style at the start of a match, and the end screen tells you which one you faced. You can also choose the style yourself on the vs Computer tab:
 
 | Style | How it plays |
 |---|---|
@@ -69,11 +92,11 @@ Difficulty sets how well it plays; style sets how. Every style also sends troops
 - **Mortar Bunker:** a heavy defense (needs a War Factory). Its shells hurt everything near where they land, so it punishes a big crowded army. It cannot hit units right next to it, or aircraft, so pair it with Gun Turrets.
 - **Outposts:** neutral radio masts out on the map (the two empty corners in a duel, the middle of each edge with four players). Keep armed ground units inside the circle with no enemies there for 12 seconds to take one. Holding it pays $3 a second and shows you the area around it. Workers and aircraft cannot capture.
 - **Veterans:** a unit that destroys twice its own price in enemy assets becomes a Veteran (+15% damage, +10% health), and at five times, Elite (+30% damage, +20% health, heals itself). Chevrons mark them.
-- **Superweapon:** needs a Tech Lab, costs a lot, and charges for four minutes. Select it, press `L`, and click a target anywhere on the map. Everyone is warned when one is built and sees where a strike will land a few seconds before it hits. One per player.
+- **Superweapon:** needs a Tech Lab, costs a lot, and charges for four minutes. Select it, press `L`, and click a target anywhere on the map. Everyone is warned when one is built and sees where a strike will land a few seconds before it hits. There is no limit on how many you can build; a dug-in Turtle or Technologist computer will build a second.
 
 | Faction | Second elite | Doctrine | Superweapon |
 |---|---|---|---|
-| Liberty Coalition | Sniper Team | Satellite Uplink: +2 sight | Orbital Lance: one pinpoint blast |
+| Liberty Coalition | Sniper Team | Satellite Uplink: +2 sight | B-2 Bombing Run: a stealth bomber flies in from the launching building and drops a line of 9 bombs across the target, wrecking a row of buildings |
 | Iron Bear | Hind Gunship | Field Workshops: vehicles self-repair | Tsar Missile: one enormous blast |
 | People's Vanguard | Mortar Team | Mass Mobilization: units train 25% faster | Rocket Storm: 24 rockets over a wide area |
 | Jade Dragon Republic | Gatling Tank | Human Wave: massed bonus +45% | Firestorm: burns an area for eight seconds |
@@ -120,7 +143,9 @@ Each faction's troops have a personality. They react to promotions, superweapons
 | Chat (multiplayer) | `Enter`; `Tab` switches allies / everyone |
 | Map ping | `Alt`+click the map or minimap |
 | Mute all sound | `M` (Settings choose music, effects and voices separately) |
-| Pause / menu | `P` |
+| Pause | `P` (you can still give orders) |
+| Menu | `Esc` with nothing selected |
+| Game speed (vs Computer) | `-` slower, `+` faster |
 
 ## Tests
 
@@ -134,6 +159,7 @@ node test/net-test.js      # two clients and a computer player through the real 
                            # through a drop, a rejoin and a rematch
 node test/econ-test.js     # derrick crews, worker specialists, start corners and map widening
 node test/ai-style-test.js # computer styles, outposts, the Mortar Bunker and manned turrets
+node test/casual-test.js   # Recruit, ceasefires, the Boot Camp opponent, challenges, scenarios, medals, no superweapon limit
 ```
 
 ## Roadmap

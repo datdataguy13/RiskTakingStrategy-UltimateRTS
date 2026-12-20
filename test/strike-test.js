@@ -35,7 +35,7 @@ for (const fid of R.FACTION_ORDER) {
   ok(!!silo && !silo.built, tag + 'build order should start a construction site');
   ok(Math.round(me.cash) === 0 && Math.round(me.oil) === 0, tag + `should charge the full price (left: $${me.cash}, ${me.oil} oil)`);
   me.cash = 100000; me.oil = 100000;
-  ok(/only have one/.test(sim.canPlace(0, 'silo', site.tx + 4, site.ty)), tag + 'a second one should be refused');
+  ok(!/only have one/.test(sim.canPlace(0, 'silo', site.tx + 4, site.ty)), tag + 'there is no limit on how many a player may build');
   ok(sim.canPlace(1, 'silo', 0, 0) !== '' , tag + 'ally placement is checked separately');
   let built = -1, builtEv = null;
   const t0 = sim.tick;
@@ -70,7 +70,7 @@ for (const fid of R.FACTION_ORDER) {
   // an ally's unit inside it. All are unarmed workers, so the only damage in this test comes from the strike.
   // A second enemy building far away keeps the match going if the HQ falls.
   const T = { x: enemyHq.x, y: enemyHq.y };
-  const reach = k.radius + k.spread;
+  const reach = R.strikeReach(k);
   sim.addBuilding('farm', 2, enemyHq.tx - 20, enemyHq.ty - 20, true);
   const near = sim.addUnit('worker', 2, T.x - 2.2, T.y + 2.2), far = sim.addUnit('worker', 2, T.x - reach - 4, T.y);
   const own = sim.addUnit('worker', 0, T.x, T.y + 2.2), ally = sim.addUnit('worker', 1, T.x - 2.2, T.y);
@@ -89,7 +89,14 @@ for (const fid of R.FACTION_ORDER) {
   ok(firstBlast - fired >= R.STRIKE_WARN && firstBlast - fired <= R.STRIKE_WARN + 2, tag + `first blast should land ${R.STRIKE_WARN / TPS}s after launch (landed after ${((firstBlast - fired) / TPS).toFixed(2)}s)`);
   ok(blasts.length === k.n, tag + `should deliver ${k.n} blast(s), delivered ${blasts.length}`);
   ok(k.n === 1 || lastBlast - firstBlast === (k.n - 1) * k.gap, tag + 'blasts should be evenly spaced');
-  ok(blasts.every(b => Math.hypot(b.x - T.x, b.y - T.y) <= k.spread + 1e-6), tag + 'every blast should fall inside the warned area');
+  ok(blasts.every(b => Math.hypot(b.x - T.x, b.y - T.y) <= (k.spread || 0) + (k.line || 0) / 2 + 1e-6), tag + 'every blast should fall inside the warned area');
+  if (k.line) {   // a bombing run: the bombs fall in a straight row along the flight from the launcher over the target
+    const ux = warn.dx, uy = warn.dy, sl = Math.hypot(T.x - silo.x, T.y - silo.y);
+    ok(Math.abs(ux - (T.x - silo.x) / sl) < 1e-6 && Math.abs(uy - (T.y - silo.y) / sl) < 1e-6, tag + 'the bomber should fly from the launcher toward the target');
+    ok(blasts.every(b => Math.abs((b.x - T.x) * uy - (b.y - T.y) * ux) < 1e-6), tag + 'every bomb should fall on the flight line');
+    const along = blasts.map(b => (b.x - T.x) * ux + (b.y - T.y) * uy);
+    ok(along.every((v, i) => i === 0 || v > along[i - 1]), tag + 'bombs should fall in order along the flight path');
+  }
   ok(!sim.strikes.length, tag + 'the strike should be finished and cleaned up');
   ok(enemyHq.dead || enemyHq.hp < before.hq - 300, tag + `enemy HQ at the centre should be badly hurt (${before.hq} -> ${enemyHq.dead ? 'destroyed' : Math.round(enemyHq.hp)})`);
   ok(enemyHq.dead || enemyHq.hp > 0, tag + 'bookkeeping');

@@ -3,7 +3,7 @@
   'use strict';
   const R = window.RTS, game = R.game;
   const $ = id => document.getElementById(id);
-  let faction = 'liberty', difficulty = 'normal', theme = 'random', mode = 'sp', match = 'duel';
+  let faction = 'liberty', difficulty = 'normal', theme = 'random', mode = 'sp', match = 'duel', style = 'random', peace = 0;
   let net = null, room = null;
   let session = null;      // { code, key }: lets this browser rejoin a running multiplayer match
   let last = { kind: 'sp' };   // how the current match was started: 'sp' | 'net' | 'replay'
@@ -17,7 +17,7 @@
     get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
     set(k, v) { try { localStorage.setItem(k, v); return true; } catch (e) { return false; } }
   };
-  const PAR = { easy: 12, normal: 16, hard: 20 };   // par time in minutes
+  const PAR = { recruit: 12, easy: 12, normal: 16, hard: 20 };   // par time in minutes
   const clamp = v => Math.max(0, Math.min(100, v));
   const pickTheme = seed => theme === 'random' ? R.THEME_ORDER[(seed >>> 5) % R.THEME_ORDER.length] : theme;
   const esc = t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
@@ -53,6 +53,11 @@
       `<ul>${f.perks.map(x => `<li>${x}</li>`).join('')}</ul><div class="roster">${roster}</div></button>`;
   }).join('');
   $('themes').innerHTML = `<button data-t="random">Random</button>` + R.THEME_ORDER.map(t => `<button data-t="${t}">${R.THEMES[t].name}</button>`).join('');
+  $('styles').innerHTML = `<button data-s="random">Random</button>` + R.AI_STYLE_ORDER.map(k => `<button data-s="${k}">${R.AI_STYLES[k].name}</button>`).join('');
+  const saved0 = (() => { try { return JSON.parse(store.get('rts-setup') || '{}'); } catch (e) { return {}; } })();
+  if (PAR[saved0.difficulty]) difficulty = saved0.difficulty;
+  if (saved0.style === 'random' || R.AI_STYLES[saved0.style]) style = saved0.style;
+  if ([0, 5, 10, 20].includes(saved0.peace)) peace = saved0.peace;
   $('mp-name').value = store.get('rts-name') || '';
   const myName = () => { const n = $('mp-name').value.trim(); store.set('rts-name', n); return n; };
 
@@ -62,9 +67,15 @@
     for (const b of $('matches').children) b.classList.toggle('on', b.dataset.k === match);
     for (const b of $('themes').children) b.classList.toggle('on', b.dataset.t === theme);
     for (const b of $('modes').children) b.classList.toggle('on', b.dataset.m === mode);
-    for (const m of ['sp', 'mp', 'rp']) $('pane-' + m).classList.toggle('hidden', mode !== m);
+    for (const b of $('styles').children) b.classList.toggle('on', b.dataset.s === style);
+    for (const b of $('peaces').children) b.classList.toggle('on', +b.dataset.p === peace);
+    for (const m of ['sp', 'ch', 'mp', 'rp']) $('pane-' + m).classList.toggle('hidden', mode !== m);
+    store.set('rts-setup', JSON.stringify({ difficulty, style, peace }));
     const best = store.get('rts-best-' + difficulty);
     $('best').textContent = match !== 'duel' ? 'Grades are recorded for duels.' : best ? `Best grade on ${difficulty}: ${best}` : `No victory on ${difficulty} yet`;
+    $('style-note').textContent = style === 'random' ? 'Each computer picks its own style. You find out which at the end.' : `The computer is a ${R.AI_STYLES[style].name}: it ${R.AI_STYLES[style].desc.replace(/\.$/, '')}.`;
+    $('bootcamp').classList.toggle('done', R.Medals.earned().has('graduate'));
+    if (mode === 'ch') challengeList();
     if (mode === 'rp') replayList();
     // multiplayer lobby
     if (soloSite) {
@@ -111,17 +122,49 @@
     refresh();
   });
   $('modes').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { mode = b.dataset.m; refresh(); } });
+  $('styles').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { style = b.dataset.s; refresh(); } });
+  $('peaces').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { peace = +b.dataset.p; refresh(); } });
+  $('bc-start').addEventListener('click', () => begin({ scenario: 'bootcamp' }));
+
+  // ----- challenges and medals -----
+  function challengeList() {
+    const got = R.Medals.earned();
+    $('ch-list').innerHTML = R.CHALLENGES.map(c => {
+      const done = got.has('ch_' + c.id), best = store.get('rts-ch-' + c.id);
+      return `<div class="chal${done ? ' done' : ''}"><div><b>${esc(c.name)}${done ? ' <em>✓ complete</em>' : ''}</b><small>${esc(c.desc)}</small>` +
+        `<small class="dim">vs ${cap(c.opp.ai)} computer${c.opp.style ? ' · ' + R.AI_STYLES[c.opp.style].name : ''}${c.limit ? ' · ' + Math.round(c.limit / 60) + ' min' : ''}${best ? ' · best ' + best : ''}</small></div>` +
+        `<button data-c="${c.id}">${done ? 'Play again' : 'Start'}</button></div>`;
+    }).join('');
+    $('medal-count').textContent = `${R.MEDALS.filter(m => got.has(m.id)).length} / ${R.MEDALS.length}`;
+    $('medals').innerHTML = R.MEDALS.map(m => `<div class="medal${got.has(m.id) ? ' got' : ''}" title="${esc(m.desc)}"><i>★</i><b>${esc(m.name)}</b><small>${esc(m.desc)}</small></div>`).join('');
+  }
+  $('ch-list').addEventListener('click', e => { const b = e.target.closest('button'); if (b) begin({ challenge: b.dataset.c }); });
 
   function show(id) {
     for (const s of ['menu', 'end', 'pause']) $(s).classList.toggle('hidden', s !== id);
     document.body.classList.toggle('playing', id !== 'menu');
   }
   // Single player: you against one computer, with a computer ally against two, or against three in a free-for-all.
-  function spPlayers(seed) {
+  // extra.scenario 'bootcamp': a gentle duel. extra.challenge: a duel set up the way that challenge says.
+  function spPlayers(seed, extra) {
     const others = R.FACTION_ORDER.filter(f => f !== faction), k = (seed >>> 3) % others.length;
     const pool = others.slice(k).concat(others.slice(0, k));
-    const bot = (f, team) => ({ faction: f, team, ai: difficulty, name: '' });
     const me = { faction, team: 0, ai: null, name: '' };
+    const ch = extra.challenge && R.challengeById(extra.challenge);
+    if (extra.scenario === 'bootcamp') return [me, { faction: pool[0], team: 1, ai: 'recruit', name: '', style: 'balanced', passive: true }];
+    if (ch) {
+      if (ch.ban) me.ban = ch.ban.slice();
+      const o = ch.opp, bot = { faction: pool[0], team: 1, ai: o.ai, name: '' };
+      if (o.style) bot.style = o.style;
+      if (o.peace) bot.peace = o.peace * R.TPS;
+      return [me, bot];
+    }
+    const bot = (f, team) => {
+      const b = { faction: f, team, ai: difficulty, name: '' };
+      if (style !== 'random') b.style = style;
+      if (peace && team !== 0) b.peace = peace * 60 * R.TPS;
+      return b;
+    };
     if (match === 'ally') return [me, bot(pool[0], 0), bot(pool[1], 1), bot(pool[2], 1)];
     if (match === 'ffa') return [me, bot(pool[0], 1), bot(pool[1], 2), bot(pool[2], 3)];
     return [me, bot(pool[0], 1)];
@@ -129,15 +172,17 @@
   function begin(extra) {
     extra = extra || {};
     R.Snd.init(); show(null);
-    const seed = extra.seed || (Math.random() * 1e9) | 0, players = spPlayers(seed);
+    const seed = extra.seed || (extra.scenario === 'bootcamp' ? 1207 : (Math.random() * 1e9) | 0), players = spPlayers(seed, extra);
     if (extra.demo) players[0].ai = 'hard';        // ?demo=1: the computer plays your side too
-    last = { kind: 'sp', difficulty, match };
-    game.start({ seed, theme: pickTheme(seed), players, me: 0, ff: extra.ff });
+    const ch = extra.challenge && R.challengeById(extra.challenge);
+    const scenario = extra.scenario || (ch && ch.scenario) || undefined;
+    last = { kind: 'sp', difficulty: ch ? ch.opp.ai : extra.scenario ? 'recruit' : difficulty, match: ch || extra.scenario ? 'duel' : match, extra, challenge: ch && ch.id, scenario: extra.scenario };
+    game.start({ seed, theme: extra.scenario === 'bootcamp' ? 'grass' : pickTheme(seed), players, me: 0, ff: extra.ff, scenario, challenge: ch && ch.id });
   }
   function watch(rep) {
     R.Snd.init(); show(null);
     last = { kind: 'replay', rep };
-    game.start({ seed: rep.seed, theme: rep.theme, players: rep.players, me: rep.me, replay: rep });
+    game.start({ seed: rep.seed, theme: rep.theme, players: rep.players, me: rep.me, replay: rep, scenario: rep.scenario });
   }
   function stopWait() { clearInterval(waitTimer); waitTimer = null; game.wait(null); }
   function clearSession() { session = null; try { sessionStorage.removeItem('rts-session'); } catch (e) { /* storage unavailable */ } }
@@ -152,12 +197,12 @@
     mode = 'mp'; show('menu'); refresh();
   }
   $('start').addEventListener('click', () => begin());
-  $('again').addEventListener('click', () => last.kind === 'replay' ? watch(last.rep) : last.kind === 'net' ? (room ? toLobby() : toMenu()) : begin());
+  $('again').addEventListener('click', () => last.kind === 'replay' ? watch(last.rep) : last.kind === 'net' ? (room ? toLobby() : toMenu()) : begin(last.extra && { scenario: last.extra.scenario, challenge: last.extra.challenge }));
   $('to-menu').addEventListener('click', () => room && last.kind === 'replay' ? toLobby() : toMenu());
   $('watch').addEventListener('click', () => { if (replay) { game.stop(); watch(replay); } });
   $('save').addEventListener('click', () => { if (replay) download(replay); });
   $('quit').addEventListener('click', toMenu);
-  $('resume').addEventListener('click', () => game.togglePause());
+  $('resume').addEventListener('click', () => game.closeMenu());
   // Settings: the same on/off row in the main menu and the pause menu. Each choice is remembered between visits.
   // Visual effects (particles and lighting) are the heaviest drawing; turning them off helps slower computers.
   const SETTINGS = {
@@ -165,7 +210,8 @@
     sfx: { get: () => R.Snd.sfx, flip: () => { R.Snd.set('sfx', !R.Snd.sfx); R.Snd.play('click'); } },
     voices: { get: () => R.Snd.voices, flip: () => { R.Snd.set('voices', !R.Snd.voices); R.Snd.say('Voices on.', 'eva'); } },
     fx: { get: () => R.FX.level === 'high', flip: () => R.FX.toggle() },
-    weather: { get: () => R.FX.weather, flip: () => R.FX.toggleWeather() }
+    weather: { get: () => R.FX.weather, flip: () => R.FX.toggleWeather() },
+    hints: { get: () => R.Coach.hintsOn, flip: () => R.Coach.setHints(!R.Coach.hintsOn) }
   };
   R.settingsUI = function () {
     for (const b of document.querySelectorAll('.settings button')) {
@@ -181,6 +227,7 @@
   });
   R.settingsUI();
   $('btn-pause').addEventListener('click', () => game.togglePause());
+  $('btn-menu').addEventListener('click', () => game.openMenu());
 
   // ----- multiplayer lobby -----
   function mpStatus(text, bad) { const el = $('mp-status'); el.textContent = text || ''; el.classList.toggle('bad', !!bad); }
@@ -284,7 +331,8 @@
   }
   function validReplay(r) {
     return !!r && r.v === R.REPLAY_V && Number.isFinite(r.seed) && Number.isInteger(r.ticks) && r.ticks > 0 && Array.isArray(r.players) && r.players.length >= 2 && r.players.length <= R.MAX_PLAYERS &&
-      r.players.every(p => p && R.FACTIONS[p.faction] && Number.isInteger(p.team) && (p.ai === null || PAR[p.ai])) && Number.isInteger(r.me) && r.me >= 0 && r.me < r.players.length &&
+      r.players.every(p => p && R.FACTIONS[p.faction] && Number.isInteger(p.team) && (p.ai === null || PAR[p.ai]) && (!p.style || R.AI_STYLES[p.style]) && (!p.ban || Array.isArray(p.ban))) &&
+      (r.scenario === undefined || !!R.SCENARIOS[r.scenario]) && Number.isInteger(r.me) && r.me >= 0 && r.me < r.players.length &&
       Array.isArray(r.log) && r.log.every(e => Array.isArray(e) && Number.isInteger(e[0]) && e[1] && typeof e[1] === 'object' && typeof e[1].type === 'string');
   }
   function describe(r) {
@@ -332,7 +380,8 @@
     if (game.net && sim.winner >= 0) game.net.send({ t: 'over', match: game.opts.match });      // sends everyone back to the lobby
     if (mp) clearSession();
     const winners = sim.players.filter(p => p.team === sim.winner).map(p => game.pname(p.id)).join(' and ');
-    $('end-title').textContent = rp ? 'Replay over' : won ? 'Victory' : 'Defeat';
+    const ch = !rp && !mp && last.challenge && R.challengeById(last.challenge);
+    $('end-title').textContent = rp ? 'Replay over' : ch ? (won ? 'Challenge complete' : 'Challenge failed') : last.scenario === 'bootcamp' && won ? 'Boot Camp complete' : won ? 'Victory' : 'Defeat';
     $('end').className = 'screen hidden ' + (rp ? '' : won ? 'won' : 'lost');
     $('again').textContent = rp ? 'Watch again' : mp ? (room ? 'Back to lobby' : 'Main menu') : 'Play again';
     $('to-menu').textContent = rp && room ? 'Back to lobby' : mp && room ? 'Leave the game' : 'Main menu';
@@ -344,17 +393,24 @@
     R.Music.stop(rp ? undefined : won);
     const diff = mp ? 'normal' : last.difficulty || 'normal', g = R.grade(sim, game.me, diff);
     let h = note ? `<p class="sub">${esc(note)}</p>` : '';
+    if (ch && won) {
+      const t = fmt(sim.tick / R.TPS), prev = store.get('rts-ch-' + ch.id);
+      // best time: quickest, except for survival, where only finishing counts
+      if (!ch.survive && (!prev || sim.tick / R.TPS < prev.split(':').reduce((a, v) => a * 60 + +v, 0))) store.set('rts-ch-' + ch.id, t);
+      h += `<p class="sub">${esc(ch.name)} done in ${t}.</p>`;
+    }
+    if (last.scenario === 'bootcamp' && won) h += '<p class="sub">You know the basics. Try a Recruit or Easy battle next, or one of the Challenges.</p>';
     if (rp) h += `<p class="sub">${sim.winner >= 0 ? esc(winners) + ' won' : 'The recording ends here'} after ${fmt(sim.tick / R.TPS)}.</p>`;
     else if (won) {
-      const order = 'DCBAS', duel = !mp && last.match === 'duel';
+      const order = 'DCBAS', duel = !mp && last.match === 'duel' && !last.challenge && !last.scenario;
       let isBest = false;
       if (duel) {
         const best = store.get('rts-best-' + diff);
         isBest = !!best && order.indexOf(g.letter) > order.indexOf(best);
         if (!best || isBest) store.set('rts-best-' + diff, g.letter);
       }
-      h += `<div class="grade g${g.letter}">${g.letter}</div><p class="sub">Efficiency ${Math.round(g.total)} / 100 · ${mp ? 'multiplayer' : diff + ' computer'}${isBest ? ' · new best!' : ''}</p>`;
-      h += g.parts.map(x => `<div class="row"><b>${x.name}</b><div class="meter"><div style="width:${x.score}%"></div></div><span>${Math.round(x.score)}</span><small>${x.detail}</small></div>`).join('');
+      h += `<div class="grade g${g.letter}">${g.letter}</div><p class="sub">Efficiency <b class="count" data-to="${Math.round(g.total)}">0</b> / 100 · ${mp ? 'multiplayer' : diff + ' computer'}${isBest ? ' · <b class="newbest">new best!</b>' : ''}</p>`;
+      h += g.parts.map(x => `<div class="row"><b>${x.name}</b><div class="meter"><div data-w="${x.score}"></div></div><span>${Math.round(x.score)}</span><small>${x.detail}</small></div>`).join('');
     } else {
       if (!note) h += `<p class="sub">${sim.players.length > 2 ? esc(winners) + ' won' : 'Your last building fell'} after ${fmt(sim.tick / R.TPS)}. Grades are awarded for victories.</p>`;
       h += `<div class="row"><b>Combat</b><small>Destroyed $${s.killValue} of enemy assets, lost $${s.lostValue}</small></div>`;
@@ -364,8 +420,18 @@
       `<div class="row"><b style="color:${p.color}">${esc(game.pname(p.id))}</b><small>Team ${p.team + 1}${p.team === sim.winner ? ' · winner' : ''} — destroyed $${p.stats.killValue}, lost $${p.stats.lostValue}, trained ${p.stats.built} units</small></div>`).join('');
     // which way each computer player chose to fight this match
     if (game.bots.length) h += `<p class="sub">${game.bots.map(b => { const st = R.AI_STYLES[b.style]; return `<b style="color:${sim.players[b.pid].color}">${esc(game.pname(b.pid))}</b> played as a <b>${st.name}</b>: ${esc(st.desc)}`; }).join('<br>')}</p>`;
+    const medals = R.Medals.afterMatch({ won, replay: rp, kind: last.kind, sim, me: game.me, difficulty: diff, match: last.match, scenario: last.scenario, challenge: ch && ch.id, grade: won && !rp ? g : null });
+    if (medals.length) h = `<div class="newmedals">${medals.map(m => `<div class="medal got"><i>★</i><b>${esc(m.name)}</b><small>${esc(m.desc)}</small></div>`).join('')}</div>` + h;
     $('end-body').innerHTML = h;
-    setTimeout(() => { if (game.over) $('end').classList.remove('hidden'); }, 900);
+    setTimeout(() => {
+      if (!game.over) return;
+      $('end').classList.remove('hidden');
+      // the grade stamps down, the meters fill and the score counts up
+      requestAnimationFrame(() => { for (const m of $('end-body').querySelectorAll('.meter div')) m.style.width = m.dataset.w + '%'; });
+      const c = $('end-body').querySelector('.count');
+      if (c) { const to = +c.dataset.to, t0 = performance.now(); const step = now => { const k = Math.min(1, (now - t0) / 1100); c.textContent = Math.round(to * (1 - Math.pow(1 - k, 3))); if (k < 1) requestAnimationFrame(step); }; requestAnimationFrame(step); }
+      if (medals.length) R.Snd.play('promo');
+    }, 900);
   };
 
   refresh();

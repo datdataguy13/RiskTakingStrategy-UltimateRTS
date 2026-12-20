@@ -10,7 +10,7 @@
   // Only + - * / here: unlike Math.cos, those give identical results in every browser, which lockstep multiplayer needs.
   R.DAY_SECS = 720;
   R.NIGHT_SIGHT = { unit: 0.35, building: 0.15 };     // sight lost at full night
-  R.REPLAY_V = 4;                                       // bump when a change makes older replays play back differently
+  R.REPLAY_V = 5;                                       // bump when a change makes older replays play back differently
   const ss = (a, b, x) => { const t = x <= a ? 0 : x >= b ? 1 : (x - a) / (b - a); return t * t * (3 - 2 * t); };
   // phase 0..1 through the day (0.5 is midnight); night 0..1; warm 0..1 is the orange of sunset and sunrise
   R.daylight = function (tick) {
@@ -111,7 +111,7 @@
       dmg: 38, dtype: 'explosive', splash: 1.7, range: 8.5, minRange: 2.5, noAir: 1, cd: 2.6,
       desc: 'Heavy base defense. Lobs shells that hurt everything near where they land, so the bigger the crowd, the more damage. Cannot hit targets right beside it, or aircraft: pair it with turrets.' },
     silo: { name: 'Superweapon', key: 'n', cash: 1500, oil: 600, hp: 1200, time: 60, w: 3, h: 3, sight: 6, req: 'techlab', charge: 240,
-      desc: 'Charges for four minutes, then strikes anywhere on the map. Everyone is warned when it is built and when it fires. One per commander.' }
+      desc: 'Charges for four minutes, then strikes anywhere on the map. Everyone is warned when it is built and when it fires. Build as many as you can afford.' }
   };
 
   const round5 = v => Math.round(v / 5) * 5;
@@ -123,9 +123,10 @@
       name: 'Liberty Command', short: 'Liberty', color: '#3f8cff', alt: '#39c5cf', hull: '#b3a274', emblem: 'star', unique: 'drone', unique2: 'sniper',
       voice: { pitch: 1.0, rate: 1.15, select: ['Ready.', 'Standing by.', 'Go ahead, command.', 'Awaiting orders.'], move: ['Roger that.', 'Moving out.', 'Copy.', 'On the move.'], attack: ['Weapons free.', 'Engaging.', 'Target acquired.', 'Light them up.'] },
       tagline: 'Precision weapons. Advanced tech. Air power.',
-      perks: ['+15% weapon range on all units', 'Body armor: units have +5% HP', 'Derrick crews pump 30% more oil', 'Elites: Reaper Drone and Sniper Team', 'Superweapon: Orbital Lance, one pinpoint blast', 'Units cost 10% more'],
-      // strike: n blasts of dmg within radius, scattered over spread tiles, one every gap ticks
-      strike: { name: 'Orbital Lance', n: 1, radius: 3, dmg: 900, dtype: 'explosive', spread: 0, gap: 1, look: 'beam' },
+      perks: ['+15% weapon range on all units', 'Body armor: units have +5% HP', 'Derrick crews pump 30% more oil', 'Elites: Reaper Drone and Sniper Team', 'Superweapon: B-2 Bombing Run carpets a line of buildings', 'Units cost 10% more'],
+      // strike: n blasts of dmg within radius, scattered over spread tiles, one every gap ticks.
+      // line: the blasts fall in a row this many tiles long instead, along the flight path from the launching building to the target
+      strike: { name: 'B-2 Bombing Run', n: 9, radius: 2.2, dmg: 120, dtype: 'explosive', spread: 0, line: 9, gap: 3, look: 'bomb' },
       doctrine: { name: 'Satellite Uplink', desc: 'Everything you own sees 2 tiles farther, and Guard Towers gain 1.5 range.',
         apply(d) { for (const u of Object.values(d.units)) u.sight += 2; for (const b of Object.values(d.buildings)) b.sight += 2; d.buildings.turret.range += 1.5; } },
       names: { worker: 'Engineer', rifle: 'Marine', rocket: 'Javelin Team', buggy: 'Recon Jeep', tank: 'Liberator MBT', artillery: 'Paladin Howitzer',
@@ -219,6 +220,8 @@
   R.GARRISON_RANGE = 1;   // extra range for infantry firing from inside a turret
   R.POST = { radius: 3.5, capture: 12, cash: 3, sight: 8 };
   R.STRIKE_WARN = 80;   // ticks between a superweapon launch and its first blast
+  // how far from the aim point a strike can reach: the size of its warning marker, and what the computer aims with
+  R.strikeReach = k => k.radius + (k.spread || 0) + (k.line || 0) / 2;
   R.MAX_PLAYERS = 4;
   // Address of the hosted multiplayer server. The single-player site (GitHub Pages) has no game
   // server of its own, so its Multiplayer tab links here instead. Leave empty until there is one.

@@ -61,8 +61,9 @@
           hull: f.hull, emblem: f.emblem, strike: f.strike, doctrine: f.doctrine,
           color, cash: R.START_CASH, oil: 0, used: 0, cap: 0, alive: true, ai: !!pl.ai,
           visible: fog.get(team).visible, explored: fog.get(team).explored, lastAttack: null,
+          ban: Array.isArray(pl.ban) ? pl.ban.slice() : null,   // building types this player may not build (challenges)
           research: { weapons: 0, armor: 0, doctrine: 0, mineral: 0, petroleum: 0, architects: 0, fortify: 0 }, busy: {},
-          stats: { cash: 0, oil: 0, spent: 0, built: 0, unitsLost: 0, bldLost: 0, killValue: 0, lostValue: 0, unitsKilled: 0, bldKilled: 0 }
+          stats: { cash: 0, oil: 0, spent: 0, built: 0, unitsLost: 0, bldLost: 0, killValue: 0, lostValue: 0, unitsKilled: 0, bldKilled: 0, strikeBld: 0 }
         };
       });
       this.teamOf = this.players.map(p => p.team);
@@ -563,8 +564,12 @@
           if (b.charge < b.def.charge * TPS) return this.msg(c.player, 'Still charging');
           b.charge = 0;
           const x = Math.min(this.W - 0.01, Math.max(0, c.x)), y = Math.min(this.H - 0.01, Math.max(0, c.y)), k = p.strike;
-          this.strikes.push({ x, y, owner: c.player, t: R.STRIKE_WARN, wait: 0, k: 0, cfg: k });
-          this.events.push({ type: 'strike', owner: c.player, x, y, radius: k.radius + k.spread, name: k.name, look: k.look });
+          // a bombing run flies in from the building that launched it, straight over the target
+          let dx = x - b.x, dy = y - b.y;
+          const dl = Math.hypot(dx, dy);
+          if (dl > 0.01) { dx /= dl; dy /= dl; } else { dx = 1; dy = 0; }
+          this.strikes.push({ x, y, dx, dy, owner: c.player, t: R.STRIKE_WARN, wait: 0, k: 0, cfg: k });
+          this.events.push({ type: 'strike', owner: c.player, x, y, dx, dy, radius: R.strikeReach(k), line: k.line || 0, n: k.n, gap: k.gap, name: k.name, look: k.look });
           break;
         }
         case 'surrender': this.eliminate(p); break;
@@ -622,8 +627,8 @@
     // '' if the building can be placed, otherwise the reason it cannot
     canPlace(pid, type, tx, ty) {
       const p = this.players[pid], d = p.defs.buildings[type], W = this.W;
+      if (p.ban && p.ban.includes(type)) return d.name + ' is not allowed in this challenge';
       if (d.req && !this.has(pid, d.req)) return 'Requires ' + p.defs.buildings[d.req].name;
-      if (type === 'silo') for (const e of this.ents) if (e.owner === pid && e.type === 'silo' && !e.dead) return 'You can only have one ' + d.name;
       if (tx < 0 || ty < 0 || tx + d.w > W || ty + d.h > this.H) return 'Out of bounds';
       if (type === 'derrick') {
         const s = this.seepAt(tx, ty);
@@ -938,12 +943,24 @@
         if (st.wait > 0) { st.wait--; continue; }
         const c = st.cfg;
         st.wait = c.gap - 1;
-        const k = st.k++, a = k * 2.39996, d = c.spread * Math.sqrt((k + 0.5) / c.n);
-        const x = st.x + Math.cos(a) * d, y = st.y + Math.sin(a) * d;
+        const k = st.k++;
+        let x, y;
+        if (c.line) {            // bombs in a row along the flight path, centred on the aim point
+          const o = c.line * (c.n > 1 ? k / (c.n - 1) - 0.5 : 0);
+          x = st.x + st.dx * o; y = st.y + st.dy * o;
+        } else {                 // scattered in a sunflower spiral
+          const a = k * 2.39996, d = c.spread * Math.sqrt((k + 0.5) / c.n);
+          x = st.x + Math.cos(a) * d; y = st.y + Math.sin(a) * d;
+        }
+        x = Math.min(this.W - 0.01, Math.max(0, x)); y = Math.min(this.H - 0.01, Math.max(0, y));
+        const sp = this.players[st.owner].stats;
         for (const e of this.ents) {
           if (e.owner < 0 || tm[e.owner] === tm[st.owner] || e.dead) continue;
           const dd = this.dist(x, y, e);
-          if (dd <= c.radius) this.hit(e, c.dmg * (1 - 0.5 * dd / c.radius), c.dtype, st.owner, null);
+          if (dd <= c.radius) {
+            this.hit(e, c.dmg * (1 - 0.5 * dd / c.radius), c.dtype, st.owner, null);
+            if (e.dead && e.kind === 'building') sp.strikeBld++;
+          }
         }
         this.events.push({ type: 'blast', x, y, size: c.radius, look: c.look });
       }
