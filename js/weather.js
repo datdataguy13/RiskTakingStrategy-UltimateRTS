@@ -20,7 +20,7 @@
     return this.weather;
   };
 
-  const KIND = { grass: 'rain', snow: 'snow', desert: 'sand' };
+  const KIND = { islands: 'rain', grass: 'rain', snow: 'snow', desert: 'sand' };
   const clamp = v => v < 0 ? 0 : v > 1 ? 1 : v;
 
   R.Weather = class {
@@ -51,7 +51,7 @@
       const t = this.sim.tick / R.TPS;
       const dl = this.daylight(t);
       this.night = this.on ? dl.night : 0; this.warm = this.on ? dl.warm : 0;
-      const target = this.on ? this.intensity(t) : 0;
+      const target = !this.on ? 0 : this.sim.tick < this.sim.storm ? 1 : this.intensity(t);     // a map event's storm blows at full force
       this.amt += (target - this.amt) * Math.min(1, dt * 0.8);
       if (!this.on) { this.amt = 0; this.drops.length = this.splash.length = this.clouds.length = 0; this.flash = 0; this.thunderAt = 0; this.lastCam = null; this.ambience(); return; }
       this.vw = vw; this.vh = vh;

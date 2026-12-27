@@ -10,6 +10,9 @@
     desert: { ground: [38, 42, 50], hueVar: 10, litVar: 12, water: [188, 48, 31], shore: 'rgba(110,90,55,.5)', glint: 'rgba(255,255,255,.1)',
       speckA: 'rgba(255,245,210,.12)', speckB: 'rgba(90,60,20,.12)', tree: [95, 40, 24], rock: [22, 30, 36],
       road: 'rgba(120,92,58,.5)', roadLite: 'rgba(205,180,130,.35)', rut: 'rgba(80,58,30,.35)' },
+    islands: { ground: [104, 38, 31], hueVar: 20, litVar: 9, water: [194, 62, 32], shore: 'rgba(240,226,176,.8)', glint: 'rgba(255,255,255,.12)', sand: [44, 48, 62],
+      speckA: 'rgba(255,255,210,.09)', speckB: 'rgba(0,0,0,.08)', tree: [100, 42, 22], rock: [30, 10, 40],
+      road: 'rgba(120,100,60,.5)', roadLite: 'rgba(170,145,95,.4)', rut: 'rgba(60,45,25,.35)' },
     snow: { ground: [208, 16, 76], hueVar: 8, litVar: 10, water: [212, 42, 30], shore: 'rgba(225,240,255,.75)', glint: 'rgba(255,255,255,.14)',
       speckA: 'rgba(255,255,255,.3)', speckB: 'rgba(90,110,140,.1)', tree: [150, 28, 15], rock: [215, 8, 42],
       road: 'rgba(110,100,92,.5)', roadLite: 'rgba(150,140,128,.4)', rut: 'rgba(70,62,55,.35)' }
@@ -91,7 +94,10 @@
       const h2 = T / 2;
       for (let y = 0; y < H * 2; y++) for (let x = 0; x < W * 2; x++) {
         const tx = x >> 1, ty = y >> 1, n = big(x / 2, y / 2) * 0.7 + fine(x / 2, y / 2) * 0.3;
-        if (ter[ty * W + tx] === 1) g.fillStyle = `hsl(${P.water[0]},${P.water[1]}%,${P.water[2] + (n - 0.5) * 7}%)`;
+        // a sandy beach wherever land meets the sea
+        const beach = P.sand && ter[ty * W + tx] !== 1 && (at(tx - 1, ty) === 1 || at(tx + 1, ty) === 1 || at(tx, ty - 1) === 1 || at(tx, ty + 1) === 1);
+        if (beach) g.fillStyle = `hsl(${P.sand[0]},${P.sand[1]}%,${P.sand[2] + (n - 0.5) * 9}%)`;
+        else if (ter[ty * W + tx] === 1) g.fillStyle = `hsl(${P.water[0]},${P.water[1]}%,${P.water[2] + (n - 0.5) * 7}%)`;
         else g.fillStyle = `hsl(${P.ground[0] + (n - 0.5) * P.hueVar},${P.ground[1] + (n - 0.5) * 10}%,${P.ground[2] + (n - 0.5) * P.litVar + (rnd() - 0.5) * 1.5}%)`;
         g.fillRect(x * h2, y * h2, h2, h2);
       }
@@ -146,7 +152,7 @@
             const cx = px + 8 + rnd() * 16, cy = py + 8 + rnd() * 16, r = 9 + rnd() * 6;
             g.fillStyle = 'rgba(0,0,0,.28)'; g.beginPath(); g.arc(cx + 3, cy + 4, r, 0, 7); g.fill();
             const col = `hsl(${P.tree[0] + rnd() * 20},${P.tree[1] + rnd() * 10}%,${P.tree[2] + rnd() * 7}%)`;
-            if (s.theme === 'desert') {        // palm: radiating fronds
+            if (s.theme === 'desert' || s.theme === 'islands') {        // palm: radiating fronds
               g.strokeStyle = col; g.lineWidth = 3.5; g.lineCap = 'round';
               for (let a = 0; a < 6; a++) { const an = a * 1.047 + rnd(); g.beginPath(); g.moveTo(cx, cy); g.quadraticCurveTo(cx + Math.cos(an) * r * 0.7, cy + Math.sin(an) * r * 0.7 - 2, cx + Math.cos(an) * r, cy + Math.sin(an) * r); g.stroke(); }
               g.lineCap = 'butt'; g.fillStyle = '#5a4020'; g.beginPath(); g.arc(cx, cy, 2.5, 0, 7); g.fill();
@@ -228,6 +234,14 @@
           this.shake(ev.x, ev.y, big ? 0.95 : ev.look === 'flame' ? 0.08 : ev.look === 'bomb' ? 0.32 : 0.28);
           break;
         }
+        case 'power': {
+          const mine = !s.hostile(this.me, ev.owner);
+          if (!mine && !(ev.key !== 'spy' && seen(ev.x, ev.y))) break;
+          this.fxTop.push({ k: 'ring', x: ev.x, y: ev.y, size: (ev.r || 2) * 1.05, t: 0, life: 0.9 });
+          if (ev.key === 'spy') { const mid = 40; this.bombers.push({ x: ev.x, y: ev.y, dx: 1, dy: 0, t0: s.tick, mid, speed: 0.45, small: 1 }); }
+          if (ev.key !== 'repair') this.sfx('jet', ev.x, ev.y, 1500);
+          break;
+        }
         case 'promote':
           if (ev.owner === this.me) { this.fx.push({ k: 'promo', x: ev.x, y: ev.y, t: 0, life: 1.6, label: R.RANKS[ev.rank] + '!' }); if (this.onScreen(ev.x, ev.y)) R.Snd.play('promo'); }
           break;
@@ -259,6 +273,7 @@
       } else {
         g.fillStyle = 'rgba(0,0,0,.3)'; g.beginPath(); g.ellipse(2, 3, r * 1.1, r * 0.9, 0, 0, 7); g.fill();
       }
+      if (u.def.nav) { this.drawShip(g, u, r, col, hull); g.restore(); return; }
       if (u.chute > 0) {            // descending under a canopy
         const k = u.chute / 40, sway = Math.sin(this.time * 4 + u.id) * 3 * k;
         g.translate(sway, -k * 46);
@@ -435,10 +450,67 @@
       }
       g.restore();
     }
+    // Ships from above, bow along +x. Drawn like the tanks: hull in faction camo, details in the player's colour.
+    drawShip(g, u, r, col, hull) {
+      const L = r * 1.55, B = r * 0.62, big = u.type === 'destroyer';
+      g.rotate(u.facing);
+      if (u.path) {                      // wake
+        g.strokeStyle = 'rgba(255,255,255,.35)'; g.lineWidth = 2; const w = 4 + Math.sin(this.time * 9 + u.id) * 2;
+        for (const k of [-1, 1]) { g.beginPath(); g.moveTo(-L * 0.7, k * B * 0.8); g.lineTo(-L * 1.5 - w, k * B * 1.9); g.stroke(); }
+      }
+      g.strokeStyle = '#0e1013'; g.lineWidth = 1.5; g.fillStyle = hull;
+      g.beginPath();
+      if (u.type === 'lander') { g.rect(-L * 0.8, -B * 1.1, L * 1.6, B * 2.2); }
+      else { g.moveTo(L, 0); g.quadraticCurveTo(L * 0.6, -B, L * 0.15, -B); g.lineTo(-L * 0.85, -B * 0.85); g.lineTo(-L * 0.85, B * 0.85); g.lineTo(L * 0.15, B); g.quadraticCurveTo(L * 0.6, B, L, 0); g.closePath(); }
+      g.fill(); g.stroke();
+      if (u.type === 'lander') {         // open well deck with a ramp at the bow
+        g.fillStyle = '#23262b'; g.fillRect(-L * 0.35, -B * 0.75, L * 0.95, B * 1.5);
+        g.fillStyle = '#8a8f96'; g.fillRect(L * 0.62, -B * 0.8, 4, B * 1.6);
+        g.fillStyle = col; g.fillRect(-L * 0.72, -B * 0.7, L * 0.3, B * 1.4); g.strokeRect(-L * 0.72, -B * 0.7, L * 0.3, B * 1.4);
+        if (u.cargo) u.cargo.slice(0, 9).forEach((v, k) => { g.fillStyle = v.def.armor === 'inf' ? '#cdb58a' : col; g.beginPath(); g.arc(-L * 0.2 + (k / 3 | 0) * 8, (k % 3 - 1) * 6, 2.6, 0, 7); g.fill(); });
+        return;
+      }
+      g.fillStyle = 'rgba(0,0,0,.22)'; g.beginPath(); g.moveTo(L * 0.7, 0); g.lineTo(L * 0.1, -B * 0.65); g.lineTo(-L * 0.7, -B * 0.55); g.lineTo(-L * 0.7, B * 0.55); g.lineTo(L * 0.1, B * 0.65); g.closePath(); g.fill();
+      g.fillStyle = col; g.fillRect(-L * 0.4, -B * 0.5, L * 0.45, B); g.strokeRect(-L * 0.4, -B * 0.5, L * 0.45, B);
+      g.fillStyle = 'rgba(255,255,255,.25)'; g.fillRect(-L * 0.02, -B * 0.4, 3, B * 0.8);
+      const gun = (x, s) => {
+        g.fillStyle = '#16181b'; if (big) { g.fillRect(x, -s * 0.55, s * 2.6, 2.4); g.fillRect(x, s * 0.25, s * 2.6, 2.4); } else g.fillRect(x, -1.3, s * 2.4, 2.6);
+        g.fillStyle = '#6a7078'; g.beginPath(); g.arc(x, 0, s, 0, 7); g.fill(); g.stroke();
+      };
+      gun(L * 0.38, big ? 6 : 4);
+      if (big) { g.fillStyle = '#16181b'; g.beginPath(); g.arc(-L * 0.18, 0, 4, 0, 7); g.fill(); g.save(); g.translate(-L * 0.62, 0); gun(0, 4.5); g.restore(); }
+    }
+    // a wall segment joins up with its neighbours; a gate slides open when a friend is close
+    drawWall(g, b, x, y, w, col, hull) {
+      const cx = x + w / 2, cy = y + w / 2, s = this.sim, gate = b.def.gate;
+      const joins = (dx, dy) => {
+        if (!s || !this.walls) return dx !== 0;
+        return this.walls.has((b.ty + dy) * s.W + b.tx + dx);
+      };
+      const n = joins(0, -1), so = joins(0, 1), we = joins(-1, 0), ea = joins(1, 0);
+      const arm = (ax, ay, aw, ah) => { g.fillStyle = hull; g.fillRect(ax, ay, aw, ah); g.fillStyle = 'rgba(255,255,255,.16)'; g.fillRect(ax, ay, aw, Math.min(4, ah)); g.strokeStyle = '#0e1013'; g.lineWidth = 1.5; g.strokeRect(ax, ay, aw, ah); };
+      g.fillStyle = 'rgba(0,0,0,.28)'; g.fillRect(x + 7, y + 9, w - 8, w - 8);
+      if (gate) {
+        const ns = (n || so) && !(we || ea);
+        g.save(); g.translate(cx, cy); if (ns) g.rotate(Math.PI / 2);
+        const open = b.built && s && s.ents.some(u => u.kind === 'unit' && !u.dead && !u.def.air && !s.hostile(b.owner, u.owner) && Math.abs(u.x - b.x) < 1.8 && Math.abs(u.y - b.y) < 1.8);
+        b._open = (b._open || 0) + ((open ? 1 : 0) - (b._open || 0)) * 0.15;
+        const g2 = 12 * (1 - b._open * 0.8);
+        g.strokeStyle = '#0e1013'; g.lineWidth = 1.5;
+        g.fillStyle = '#8a8f96'; g.fillRect(-13, -4, g2, 8); g.strokeRect(-13, -4, g2, 8); g.fillRect(13 - g2, -4, g2, 8); g.strokeRect(13 - g2, -4, g2, 8);
+        g.fillStyle = col; for (const k of [-1, 1]) { g.fillRect(k * 13 - 3.5, -8, 7, 16); g.strokeRect(k * 13 - 3.5, -8, 7, 16); }
+        g.restore();
+        return;
+      }
+      if (n) arm(cx - 6, y, 12, w / 2); if (so) arm(cx - 6, cy, 12, w / 2); if (we) arm(x, cy - 6, w / 2, 12); if (ea) arm(cx, cy - 6, w / 2, 12);
+      arm(cx - 9, cy - 9, 18, 18);
+      g.fillStyle = col; g.fillRect(cx - 4, cy - 4, 8, 8); g.strokeRect(cx - 4, cy - 4, 8, 8);
+    }
     drawBuilding(g, b, pl) {
       const x = b.tx * T, y = b.ty * T, w = b.w * T, h = b.h * T, cx = x + w / 2, cy = y + h / 2, col = pl.color, hull = pl.hull || '#4a4f57';
       g.save();
       if (!b.built) g.globalAlpha = 0.45 + 0.4 * b.progress;
+      if (b.def.wall) { this.drawWall(g, b, x, y, w, col, hull); g.restore(); return; }
       g.fillStyle = 'rgba(0,0,0,.3)'; g.fillRect(x + 5, y + 7, w - 4, h - 4);
       g.fillStyle = '#33373d'; g.fillRect(x + 2, y + 2, w - 4, h - 4);
       g.fillStyle = hull; g.globalAlpha *= 0.55; g.fillRect(x + 2, y + 2, w - 4, h - 4); g.globalAlpha = b.built ? 1 : 0.45 + 0.4 * b.progress;
@@ -451,6 +523,15 @@
           g.fillStyle = dark; g.fillRect(x + 18, y + 18, w - 36, h - 36);
           this.emblem(g, pl.emblem, cx, cy, 17);
           g.fillStyle = '#16181b'; for (const [ox, oy] of [[6, 6], [w - 10, 6], [6, h - 10], [w - 10, h - 10]]) g.fillRect(x + ox, y + oy, 4, 4);
+          break;
+        case 'shipyard':   // slipways with a hull taking shape, and a crane
+          g.fillStyle = '#6a5a42'; g.fillRect(x + 5, y + 5, w - 10, h - 10);
+          g.strokeStyle = 'rgba(0,0,0,.3)'; for (let k = 1; k < 6; k++) { g.beginPath(); g.moveTo(x + 5, y + 5 + k * 9); g.lineTo(x + w - 5, y + 5 + k * 9); g.stroke(); }
+          g.strokeStyle = '#0e1013'; g.fillStyle = '#8a9098'; g.beginPath(); g.moveTo(x + w - 12, cy + 8); g.quadraticCurveTo(x + w - 26, cy - 4, x + w - 38, cy - 4); g.lineTo(x + 40, cy - 2); g.lineTo(x + 40, cy + 18); g.lineTo(x + w - 38, cy + 20); g.quadraticCurveTo(x + w - 26, cy + 20, x + w - 12, cy + 8); g.closePath(); g.fill(); g.stroke();
+          g.fillStyle = col; g.fillRect(x + 9, y + 9, 26, h - 18); g.strokeRect(x + 9, y + 9, 26, h - 18); g.fillStyle = lite; g.fillRect(x + 9, y + 9, 26, 9);
+          this.emblem(g, pl.emblem, x + 22, cy + 6, 8);
+          g.strokeStyle = '#f2c230'; g.lineWidth = 3; { const a = b.built ? Math.sin(this.time * 0.6 + b.id) * 0.35 : 0; g.beginPath(); g.moveTo(x + 44, y + 14); g.lineTo(x + 44 + Math.cos(a) * 34, y + 14 + Math.sin(a) * 34); g.stroke(); }
+          g.fillStyle = '#16181b'; g.beginPath(); g.arc(x + 44, y + 14, 5, 0, 7); g.fill();
           break;
         case 'farm':
           g.fillStyle = '#6a5730'; g.fillRect(x + 5, y + 5, w - 10, h - 10);
@@ -708,10 +789,19 @@
             g.beginPath(); g.moveTo(px, py - r); g.lineTo(px + r, py); g.lineTo(px, py + r * 0.8); g.lineTo(px - r, py); g.closePath(); g.fill();
             g.fillStyle = 'rgba(255,255,255,.3)'; g.beginPath(); g.moveTo(px, py - r); g.lineTo(px + r * 0.4, py - r * 0.2); g.lineTo(px - r * 0.5, py - r * 0.1); g.closePath(); g.fill();
           }
+        } else if (e.kind === 'crate') {   // supply crate, swinging down on its parachute for the first two seconds
+          if (!exp(e.x, e.y)) continue;
+          const fall = Math.max(0, 1 - (this.simT - e.born) / 40), px = e.x * T, py = e.y * T, ty = py - fall * 90, bob = fall ? 0 : Math.sin(this.time * 3 + e.id) * 1.5;
+          g.fillStyle = 'rgba(0,0,0,.3)'; g.beginPath(); g.ellipse(px + 3, py + 9, 15, 7, 0, 0, 7); g.fill();
+          if (fall) { g.strokeStyle = '#e8eaee'; g.lineWidth = 1; g.beginPath(); g.moveTo(px - 20, ty - 34); g.lineTo(px, ty - 8); g.lineTo(px + 20, ty - 34); g.stroke(); g.fillStyle = '#e8eaee'; g.beginPath(); g.arc(px, ty - 34, 22, Math.PI, 0); g.fill(); g.strokeStyle = '#0e1013'; g.stroke(); }
+          g.fillStyle = '#b98a4a'; g.strokeStyle = '#0e1013'; g.lineWidth = 1.8; g.fillRect(px - 12, ty - 11 + bob, 24, 20); g.strokeRect(px - 12, ty - 11 + bob, 24, 20);
+          g.strokeStyle = '#6f4d22'; g.beginPath(); g.moveTo(px - 12, ty - 4 + bob); g.lineTo(px + 12, ty - 4 + bob); g.moveTo(px - 12, ty + 3 + bob); g.lineTo(px + 12, ty + 3 + bob); g.stroke();
+          g.fillStyle = '#ffd84a'; g.font = '800 14px sans-serif'; g.textAlign = 'center'; g.strokeStyle = '#0e1013'; g.lineWidth = 3; g.strokeText('$', px, ty + 4 + bob); g.fillText('$', px, ty + 4 + bob);
         } else if (e.kind === 'post') this.drawPost(g, e);
         else if (e.kind === 'building') { if (e.owner === this.me || exp(e.x, e.y)) blds.push(e); }
         else if (e.owner === this.me || vis(e.x, e.y)) units.push(e);
       }
+      if (blds.some(b => b.def.wall)) { this.walls = new Set(); for (const b of blds) if (b.def.wall) this.walls.add(b.ty * W + b.tx); } else this.walls = null;
       for (const b of blds) this.drawBuilding(g, b, s.players[b.owner]);
       for (const u of units) {
         u._x = (u.px + (u.x - u.px) * alpha) * T; u._y = (u.py + (u.y - u.py) * alpha) * T;
@@ -724,7 +814,7 @@
       for (const u of units) {
         this.drawUnit(g, u, u._x, u._y, s.players[u.owner]);
         // ground vehicles on the move kick up dust behind them
-        if (u.def.veh && !u.def.air && (u.x !== u.px || u.y !== u.py) && Math.random() < dt * 14) {
+        if (u.def.veh && !u.def.air && !u.def.nav && (u.x !== u.px || u.y !== u.py) && Math.random() < dt * 14) {
           const a = Math.atan2(u.y - u.py, u.x - u.px), back = u.def.r * T;
           this.pt.dust(u._x - Math.cos(a) * back, u._y - Math.sin(a) * back + 3, 5 + u.def.r * 8);
         }
@@ -815,7 +905,21 @@
         const e = s.byId.get(id);
         if (e && (e.kind === 'ore' || e.kind === 'seep' || e.kind === 'post')) { g.strokeStyle = '#ffe27a'; g.lineWidth = 2; g.strokeRect(e.tx * T, e.ty * T, 2 * T, 2 * T); }
       }
-      if (ui.ghost) {
+      // Shift-queued orders: the route each selected unit will take
+      for (const u of units) if (u.owner === this.me && u.next && u.next.length && sel.has(u.id)) {
+        let px = u._x, py = u._y;
+        g.strokeStyle = 'rgba(109,255,138,.5)'; g.fillStyle = 'rgba(109,255,138,.8)'; g.lineWidth = 1.5; g.setLineDash([5, 5]); g.beginPath(); g.moveTo(px, py);
+        const stops = [];
+        if (Number.isFinite(u.order.x)) stops.push([u.order.x, u.order.y]);
+        else { const t = s.byId.get(u.order.target || u.order.b || u.order.t); if (t) stops.push([t.x, t.y]); }
+        for (const q of u.next) { const t = q.target !== undefined && s.byId.get(q.target); if (t) stops.push([t.x, t.y]); else if (Number.isFinite(q.x)) stops.push([q.x, q.y]); }
+        for (const q of stops) g.lineTo(q[0] * T, q[1] * T);
+        g.stroke(); g.setLineDash([]);
+        for (const q of stops) { g.beginPath(); g.arc(q[0] * T, q[1] * T, 3, 0, 7); g.fill(); }
+      }
+      if (ui.line) for (const q of ui.line) {        // a wall being dragged out
+        g.fillStyle = q.ok ? 'rgba(90,255,130,.4)' : 'rgba(255,70,70,.4)'; g.fillRect(q.tx * T + 1, q.ty * T + 1, T - 2, T - 2);
+      } else if (ui.ghost) {
         const gh = ui.ghost, d = me.defs.buildings[gh.type];
         g.fillStyle = gh.ok ? 'rgba(90,255,130,.35)' : 'rgba(255,70,70,.4)';
         g.fillRect(gh.tx * T, gh.ty * T, d.w * T, d.h * T);
@@ -852,7 +956,7 @@
       for (const b of this.bombers) {             // stealth bomber on its run: above the fog, like the blasts
         const e = this.simT - b.t0 - b.mid;
         if (e > 140) continue; this.bombers[n++] = b;
-        this.drawBomber(g, b.x + b.dx * b.speed * e, b.y + b.dy * b.speed * e, Math.atan2(b.dy, b.dx));
+        this.drawBomber(g, b.x + b.dx * b.speed * e, b.y + b.dy * b.speed * e, Math.atan2(b.dy, b.dx), b.small ? 0.5 : 1);
       }
       this.bombers.length = n;
       if (ui.aim) {                               // choosing where to launch
@@ -862,6 +966,11 @@
           g.fillStyle = 'rgba(255,60,40,.14)'; g.strokeStyle = '#ff5a4a'; g.lineWidth = 2;
           g.beginPath(); g.arc(a.x * T, a.y * T, a.r * T, 0, 7); g.fill(); g.stroke();
         }
+      }
+      if (ui.power) {                             // choosing where to use a commander power
+        const a = ui.power, r = (a.r || 1.6) * T;
+        g.fillStyle = a.ok ? 'rgba(90,200,255,.14)' : 'rgba(255,60,40,.14)'; g.strokeStyle = a.ok ? '#7fd0ff' : '#ff5a4a'; g.lineWidth = 2;
+        g.beginPath(); g.arc(a.x * T, a.y * T, r, 0, 7); g.fill(); g.stroke();
       }
       if (this.guide) this.drawGuide(g, this.guide);
       n = 0;
@@ -909,7 +1018,7 @@
       return hl ? Math.max(rr, Math.abs(Math.sin(Math.atan2(m.dy, m.dx))) * hl + rr * 0.6) : rr;
     }
     // Black flying-wing bomber seen from above, nose along +x after rotation, with its shadow on the ground below.
-    drawBomber(g, x, y, ang) {
+    drawBomber(g, x, y, ang, k) {
       const px = x * T, py = y * T;
       if (!this.onScreen(x, y, 200)) return;
       const wing = () => {
@@ -918,8 +1027,8 @@
         g.lineTo(-16, 64); g.lineTo(-30, 46); g.lineTo(-18, 30); g.lineTo(-32, 13); g.lineTo(-22, 0);
         g.lineTo(-32, -13); g.lineTo(-18, -30); g.lineTo(-30, -46); g.lineTo(-16, -64); g.closePath();
       };
-      g.save(); g.translate(px + 34, py + 56); g.rotate(ang); g.fillStyle = 'rgba(0,0,0,.28)'; wing(); g.fill(); g.restore();   // shadow
-      g.save(); g.translate(px, py); g.rotate(ang);
+      g.save(); g.translate(px + 34, py + 56); g.rotate(ang); g.scale(k, k); g.fillStyle = 'rgba(0,0,0,.28)'; wing(); g.fill(); g.restore();   // shadow
+      g.save(); g.translate(px, py); g.rotate(ang); g.scale(k, k);
       g.fillStyle = '#16181c'; wing(); g.fill();
       g.strokeStyle = '#59626e'; g.lineWidth = 2; g.stroke();
       g.fillStyle = '#272b32'; g.beginPath(); g.moveTo(28, 0); g.lineTo(2, 15); g.lineTo(-16, 8); g.lineTo(-16, -8); g.lineTo(2, -15); g.closePath(); g.fill();   // raised centre body
@@ -954,6 +1063,7 @@
         if (e.dead) continue;
         const i = (e.y | 0) * W + (e.x | 0);
         if (e.kind === 'ore') { if (me.explored[i]) { g.fillStyle = '#ffd84a'; g.fillRect(e.tx * k, e.ty * k, 2 * k, 2 * k); } }
+        else if (e.kind === 'crate') { if (me.explored[i]) { g.fillStyle = '#ffd84a'; g.strokeStyle = '#0e1013'; g.lineWidth = 1; const q = 4 + Math.sin(this.time * 6); g.fillRect(e.x * k - q / 2, e.y * k - q / 2, q, q); g.strokeRect(e.x * k - q / 2, e.y * k - q / 2, q, q); } }
         else if (e.kind === 'seep') { if (me.explored[i] && !e.covered) { g.fillStyle = '#0a0a0a'; g.fillRect(e.tx * k, e.ty * k, 2 * k, 2 * k); } }
         else if (e.kind === 'post') {   // outposts are always marked: everyone knows where they are and who holds them
           g.fillStyle = e.holder >= 0 ? s.players[e.holder].color : '#e8eaee'; g.strokeStyle = '#0e1013'; g.lineWidth = 1;
@@ -995,7 +1105,7 @@
     const pl = { color: color || f.color, hull: f.hull, emblem: f.emblem };
     const url = iconCanvas((g, rd) => {
       if (d.units[type]) {
-        const u = { type, def: d.units[type], facing: -Math.PI / 4, id: 0, carry: 0 }, r = u.def.r * T, sc = Math.min(2.8, 64 / (r * 2.8));
+        const u = { type, def: d.units[type], facing: -Math.PI / 4, id: 0, carry: 0 }, r = u.def.r * T, sc = Math.min(2.8, 64 / (r * (u.def.nav ? 3 : 2.8)));
         g.translate(32, 33); g.scale(sc, sc); rd.drawUnit(g, u, 0, 0, pl);
       } else {
         const bd = d.buildings[type], sc = 60 / (Math.max(bd.w, bd.h) * T);

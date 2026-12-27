@@ -74,6 +74,10 @@
       const base = CFG[difficulty] || CFG.normal;
       const c = this.cfg = Object.assign({}, base, { order: base.order.map(o => o.slice()) });
       R.AI_STYLES[this.style].tune(c);
+      if (sim.naval) {            // islands: a shipyard early, no raids on foot, and a few Landing Craft for the invasion
+        ins(c.order, 'barracks', [['shipyard', 1]]);
+        c.raid = false; c.boats = { recruit: 1, easy: 1, normal: 3, hard: 3 }[difficulty] || 3;
+      }
       if (base.minFloor) c.minTick = Math.max(c.minTick, base.minFloor);
       if (o.passive) { c.armyCap = 4; c.raid = false; c.posts = 0; c.silo = 0; }
       this.peace = o.passive ? Infinity : Math.max(0, o.peace | 0);
@@ -81,6 +85,7 @@
       this.wave = c.wave; this.squad = new Set(); this.attacking = false; this.peak = 0; this.calmUntil = 0;
       this.guards = new Map();                        // outpost id -> ids of the units sent to take and hold it
       this.raid = new Set(); this.raidHp = 0; this.nextRaid = 2400 + ((this.rnd() * 600) | 0);
+      this.op = null; this.holders = new Set();       // islands: the landing under way, and troops left to hold outposts
       this.next = 20 + pid * 3; this.lastDefend = -999;
     }
     cmd(c) { c.player = this.pid; this.sim.command(c); }
@@ -98,7 +103,8 @@
     // nearest legal site to (cx,cy) that keeps a one-tile lane around the building
     spot(type, cx, cy, rmax) {
       const s = this.sim, d = s.players[this.pid].defs.buildings[type];
-      const ores = s.ents.filter(e => e.kind === 'ore');
+      const ores = s.ents.filter(e => e.kind === 'ore'), lane = type === 'shipyard' ? 0 : 1;     // a shipyard stands on the shore, so it cannot keep a lane
+      const land = s.naval && s.landAt(s.players[this.pid].home.x, s.players[this.pid].home.y);
       let best = null, bd = 1e9;
       for (let ty = Math.max(1, (cy - rmax) | 0); ty <= Math.min(s.H - d.h - 1, cy + rmax); ty++)
         for (let tx = Math.max(1, (cx - rmax) | 0); tx <= Math.min(s.W - d.w - 1, cx + rmax); tx++) {
@@ -106,7 +112,7 @@
           let dd = Math.hypot(mx - cx, my - cy);
           if (dd >= bd) continue;
           if (type !== 'hq') for (const o of ores) if (Math.hypot(o.x - mx, o.y - my) < 4.5) { dd += 8; break; }
-          if (dd >= bd || !this.clear(tx - 1, ty - 1, d.w + 2, d.h + 2) || s.canPlace(this.pid, type, tx, ty)) continue;
+          if (dd >= bd || (land && s.landAt(mx, my) !== land) || !this.clear(tx - lane, ty - lane, d.w + 2 * lane, d.h + 2 * lane) || s.canPlace(this.pid, type, tx, ty)) continue;
           best = { tx, ty }; bd = dd;
         }
       return best;
@@ -115,7 +121,7 @@
       const s = this.sim;
       let best = null, bd = 1e9;
       for (const e of s.ents) {
-        if (e.kind !== 'seep' || e.covered) continue;
+        if (e.kind !== 'seep' || e.covered || (s.naval && e.land !== home.land)) continue;
         const d = Math.hypot(e.x - home.x, e.y - home.y);
         if (d < bd && !s.canPlace(this.pid, 'derrick', e.tx, e.ty)) { bd = d; best = { tx: e.tx, ty: e.ty }; }
       }
@@ -137,14 +143,14 @@
         if (e.dead || e.owner < 0) continue;
         if (e.owner !== pid) {
           if (!sim.hostile(pid, e.owner)) continue;          // allies are left alone
-          if (e.kind === 'building') foes.push(e); else if (e.def.dmg) foeArmy += e.def.supply;
+          if (e.kind === 'building') { if (!e.def.wall) foes.push(e); } else if (e.def.dmg) foeArmy += e.def.supply;
           continue;
         }
         if (e.kind === 'building') { blds.push(e); cnt[e.type] = (cnt[e.type] || 0) + 1; if (e.type === 'hq' && e.built) hqs.push(e); }
         else if (e.type === 'worker') workers.push(e); else army.push(e);
       }
       if (!blds.length) return;
-      const home = hqs[0] || blds[0];
+      const home = hqs[0] || blds.find(b => !b.def.wall) || blds[0];
       const foeHome = foes.find(e => e.type === 'hq') || foes[0] || { x: sim.W - home.x, y: sim.H - home.y };
       let dx = foeHome.x - home.x, dy = foeHome.y - home.y;
       const dl = Math.hypot(dx, dy) || 1; dx /= dl; dy /= dl;
@@ -154,7 +160,7 @@
 
       // --- economy ---
       for (const w of workers) if (w.order.type === 'idle') {
-        const o = sim.nearestOre(w.x, w.y, 999);
+        const o = sim.nearestOre(w.x, w.y, 999, sim.landAt(w.x, w.y));
         if (o) this.cmd({ type: 'gather', ids: [w.id], target: o.id });
       }
       // derricks pump only with a crew: pull miners over until each has cfg.crew
@@ -175,7 +181,7 @@
       }
 
       // --- construction ---
-      const pending = blds.filter(b => !b.built);
+      const pending = blds.filter(b => !b.built), far = sim.naval ? 9 : 0;     // the whole island is ours to build on
       let reserve = 0, oilReserve = 0, siloSave = false;
       const build = (type, s) => {
         const d = B[type];
@@ -199,10 +205,10 @@
       const helper = needy && freeWorker(needy);
       if (helper) this.cmd({ type: 'repair', ids: [helper.id], target: needy.id });
       if (hqs.length && pending.length < 2) {
-        const ore = sim.nearestOre(home.x, home.y, 999);
+        const ore = sim.nearestOre(home.x, home.y, 999, home.land);
         const oreFar = ore && hqs.every(h => Math.hypot(h.x - ore.x, h.y - ore.y) > 14);
         // farms and expansions come first, but when there is no room for one the build order still goes ahead
-        const farmAt = p.cap < R.MAX_FOOD && p.cap - p.used <= cfg.food && !pending.some(b => b.type === 'farm') && this.spot('farm', home.x - dx * 3, home.y - dy * 3, 12);
+        const farmAt = p.cap < R.MAX_FOOD && p.cap - p.used <= cfg.food && !pending.some(b => b.type === 'farm') && this.spot('farm', home.x - dx * 3, home.y - dy * 3, 12 + far);
         const hqAt = !farmAt && oreFar && !pending.some(b => b.type === 'hq') && this.spot('hq', ore.x, ore.y, 7);
         if (farmAt) build('farm', farmAt);
         else if (hqAt) build('hq', hqAt);
@@ -213,7 +219,7 @@
             if (B[type].req && !sim.has(pid, B[type].req)) continue;
             const s = type === 'derrick' ? this.seepSpot(home)
               : R.DEFENSES.includes(type) ? defSpot(type)
-              : this.spot(type, home.x, home.y, 13);
+              : this.spot(type, home.x, home.y, type === 'shipyard' ? 26 : 13 + far);
             if (!s) continue;
             build(type, s);
             planned = true;
@@ -224,13 +230,13 @@
           // late in the game, with a real army in the field, save up for the superweapon
           if (!planned && cfg.silo && (cnt.silo || 0) < (cfg.maxSilo || 1) && sim.tick > cfg.silo && p.used >= (cfg.siloArmy || 60) && sim.has(pid, 'techlab')) {
             if (cash >= B.silo.cash && oil >= B.silo.oil) {
-              const s = this.spot('silo', home.x - dx * 4, home.y - dy * 4, 14);
+              const s = this.spot('silo', home.x - dx * 4, home.y - dy * 4, 14 + far);
               if (s) { build('silo', s); planned = true; }
             } else { reserve = Math.max(reserve, B.silo.cash); oilReserve = B.silo.oil; planned = true; siloSave = true; }
           }
           if (!planned && cash > 700) {
             const type = wantAir && oil > 200 ? 'airfield' : oil > 150 && (cnt.factory || 0) < cfg.maxFac ? 'factory' : (cnt.barracks || 0) < cfg.maxBar ? 'barracks' : null;
-            const s = type && this.spot(type, home.x, home.y, 14);
+            const s = type && this.spot(type, home.x, home.y, 14 + far);
             if (s) build(type, s);
           }
         }
@@ -259,14 +265,25 @@
       let used = p.used;
       // factories get first call on cash so armor is not starved by infantry
       const u2 = U[p.unique2], mix = this.mix;
-      const prod = blds.filter(b => b.type === 'factory').concat(blds.filter(b => b.type === 'barracks'), blds.filter(b => b.type === 'airfield'));
+      const prod = blds.filter(b => b.type === 'factory').concat(blds.filter(b => b.type === 'barracks'), blds.filter(b => b.type === 'airfield' || b.type === 'shipyard'));
+      if (sim.naval) prod.sort((a, b) => (b.type === 'shipyard') - (a.type === 'shipyard'));      // no boats, no war: ships come first
+      let boats = 0, navy = 0, ground = 0;
+      for (const u of army) if (u.type === 'lander') boats++; else if (u.def.nav) navy += u.def.supply; else ground += u.def.supply;
       for (const b of prod) {
         if (!b.built) continue;
         if (!b.rally) this.cmd({ type: 'rally', building: b.id, x: stage.x, y: stage.y });
         if (b.queue.length >= cfg.queue) continue;
         let pick;
         if (b.type === 'airfield') { if (!tech || u2.from !== 'airfield' || this.rnd() < (this.style === 'tech' || this.style === 'raider' ? 0.25 : 0.5)) continue; pick = p.unique2; }
+        else if (b.type === 'shipyard') {
+          // Landing Craft for the invasion first, then warships for up to a third of the army
+          if (army.length > 3 && boats < cfg.boats) { pick = 'lander'; boats++; }
+          else if (navy < 4 || navy < used * 0.4) { pick = sim.has(pid, 'factory') && this.rnd() < 0.55 ? 'destroyer' : 'gunboat'; navy += U[pick].supply; }
+          else continue;
+        }
         else {
+          // no more ground troops than the boats can ferry in two trips; leave food for the fleet
+          if (sim.naval && ground >= 14 + boats * 14 && cash < 3000) continue;
           const w = Object.assign({}, b.type === 'barracks' ? mix.bar : mix.fac);
           if (!(tech && u2.from === b.type)) delete w.u2;
           if (b.type === 'factory' && !tech) { delete w.artillery; delete w.unique; }
@@ -305,6 +322,7 @@
       for (const [k, set] of this.guards) { for (const id of set) if (!alive(id)) set.delete(id); if (!set.size) this.guards.delete(k); }
       const guarding = new Set();
       for (const set of this.guards.values()) for (const id of set) guarding.add(id);
+      if (sim.naval) return this.navalWar({ army, foes, home, threat, la, foeArmy, cash, p, blds });
       const busy = u => this.squad.has(u.id) || this.raid.has(u.id) || guarding.has(u.id) || u.order.type === 'man';
       let homeArmy = army.filter(u => !busy(u));
       if (threat && sim.tick - this.lastDefend >= 60) {
@@ -332,6 +350,16 @@
           }
           const go = [...set].map(id => sim.byId.get(id)).filter(u => u.order.type === 'idle' && !u.target && Math.hypot(u.x - po.x, u.y - po.y) > R.POST.radius - 1);
           if (go.length) this.cmd({ type: 'amove', ids: go.map(u => u.id), x: po.x, y: po.y + 2.5 });
+        }
+      }
+
+      // a supply crate in the middle: the two closest idle units race for it
+      if (!threat && cfg.posts && sim.crates && homeArmy.length > 4) {
+        const c = sim.ents.find(e => e.kind === 'crate' && !e.dead && e.id !== this.crate && sim.tick - e.born > 60 && e.until - sim.tick > 400 && p.visible[(e.y | 0) * sim.W + (e.x | 0)]);
+        if (c) {
+          this.crate = c.id;
+          const two = homeArmy.filter(u => !u.def.air).sort((a, b) => Math.hypot(a.x - c.x, a.y - c.y) - Math.hypot(b.x - c.x, b.y - c.y)).slice(0, 2);
+          this.cmd({ type: 'amove', ids: two.map(u => u.id), x: c.x, y: c.y });
         }
       }
 
@@ -412,6 +440,139 @@
           if (ids.length) this.cmd({ type: 'amove', ids, x: tgt.x, y: tgt.y });
         }
       }
+    }
+    // War between islands. The fleet (warships and armed aircraft) shells the coast; Landing Craft carry the ground troops
+    // over, one landing at a time: gather and load, sail to a quiet beach near the target, storm ashore.
+    navalWar({ army, foes, home, threat, la, foeArmy, cash, p, blds }) {
+      const sim = this.sim, cfg = this.cfg, ids = us => us.map(u => u.id), D = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+      const at = u => sim.landAt(u.x, u.y), load = b => b.cargo.length;
+      const landers = army.filter(u => u.type === 'lander'), fleet = army.filter(u => u.def.dmg && (u.def.nav || u.def.air)), troops = army.filter(u => u.def.dmg && !u.def.nav && !u.def.air);
+      const free = u => u.order.type === 'idle' && !u.target;
+      for (const id of this.holders) if (!sim.byId.has(id)) this.holders.delete(id);
+
+      if (threat && sim.tick - this.lastDefend >= 60) {
+        const k = sim.landAt(sim.nearestFree(la.x, la.y).x, sim.nearestFree(la.x, la.y).y);
+        const go = fleet.filter(u => !u.target && D(u, la) < 40).concat(troops.filter(u => !u.target && at(u) === k && u.order.type !== 'board'));
+        if (go.length) this.cmd({ type: 'amove', ids: ids(go), x: la.x, y: la.y });
+        this.lastDefend = sim.tick;
+      }
+
+      // when to go to war: the same rules as on land
+      let sup = 0;
+      for (const u of fleet.concat(troops)) sup += u.def.supply;
+      for (const b of landers) for (const v of b.cargo) sup += v.def.supply;
+      if (this.attacking) {
+        this.peak = Math.max(this.peak, sup);
+        if (sup < this.peak * cfg.retreat) {
+          this.attacking = false; this.peak = 0; this.calmUntil = sim.tick + 45 * R.TPS; this.wave = Math.min(30, this.wave + cfg.grow);
+          if (fleet.length) this.cmd({ type: 'move', ids: ids(fleet), x: home.x, y: home.y });
+        }
+      } else {
+        const ready = sup >= foeArmy * cfg.edge || p.used >= R.MAX_FOOD - 6 || cash > 2500;
+        if (!threat && landers.length && troops.length + fleet.length >= this.wave && sim.tick >= cfg.minTick && sim.tick >= this.peace && sim.tick >= this.calmUntil && ready) { this.attacking = true; this.peak = 0; }
+      }
+
+      // the fleet works its way along the enemy's coast
+      const idleFleet = fleet.filter(free);
+      if (this.attacking && foes.length && idleFleet.length) {
+        let cx = 0, cy = 0;
+        for (const u of idleFleet) { cx += u.x; cy += u.y; }
+        const c = { x: cx / idleFleet.length, y: cy / idleFleet.length };
+        const near = foes.slice().sort((a, b) => D(a, c) - D(b, c)), t = D(near[0], c) > 14 ? near[0] : near[(this.rnd() * Math.min(6, near.length)) | 0];
+        this.cmd({ type: 'amove', ids: ids(idleFleet), x: t.x, y: t.y });
+      }
+
+      // troops already ashore fight for the island they are on
+      const foeLands = new Set(foes.map(f => f.land));
+      const stranded = [], going = new Set(this.op ? this.op.load.flatMap(l => l.ids) : []);
+      const byLand = new Map();
+      for (const u of troops) {
+        if (!free(u) || this.holders.has(u.id) || (going.has(u.id) && this.op.phase === 'load')) continue;
+        const k = at(u);
+        if (foeLands.has(k)) { if (!byLand.has(k)) byLand.set(k, []); byLand.get(k).push(u); }
+        else stranded.push(u);
+      }
+      for (const [k, us] of byLand) {
+        let t = null, bd = 1e9;
+        for (const f of foes) if (f.land === k) { const d = D(f, us[0]); if (d < bd) { bd = d; t = f; } }
+        if (t) this.cmd({ type: 'amove', ids: ids(us), x: t.x, y: t.y });
+      }
+
+      // landings
+      const op = this.op;
+      if (op) {
+        const boats = op.boats.map(id => sim.byId.get(id)).filter(Boolean);
+        if (op.phase === 'load') {
+          const wait = op.load.filter(l => sim.byId.has(l.boat)).map(l => ({ boat: l.boat, ids: l.ids.filter(id => sim.byId.has(id)) })).filter(l => l.ids.length);
+          const late = sim.tick - op.t0 > 70 * R.TPS;
+          if (!boats.length || (late && !boats.some(load))) { this.op = null; return; }
+          if (wait.length && !late) {
+            for (const l of wait) { const g = l.ids.filter(id => sim.byId.get(id).order.type !== 'board'); if (g.length && sim.tick % 40 < cfg.period) this.cmd({ type: 'load', ids: g, target: l.boat }); }
+          } else {
+            op.phase = 'sail'; op.t0 = sim.tick;
+            if (late) for (const l of wait) this.cmd({ type: 'stop', ids: l.ids });
+            boats.filter(load).forEach((b, i) => this.cmd({ type: 'drop', ids: [b.id], x: op.x + (i % 3 - 1) * 1.5 * (i > 0), y: op.y + (i > 2 ? 1.5 : 0) }));
+          }
+        } else {
+          const full = boats.filter(load);
+          if (!full.length || sim.tick - op.t0 > 120 * R.TPS) {
+            if (op.post) {
+              const ashore = op.load.flatMap(l => l.ids).filter(id => sim.byId.has(id));
+              for (const id of ashore) this.holders.add(id);
+              if (ashore.length) this.cmd({ type: 'amove', ids: ashore, x: op.post.x, y: op.post.y + 2 });
+            }
+            this.op = null;
+          } else for (const b of full) if (b.order.type === 'idle') this.cmd({ type: 'drop', ids: [b.id], x: op.x, y: op.y });
+        }
+        return;
+      }
+      const ready = landers.filter(b => !load(b) && b.order.type === 'idle');
+      if (threat || !ready.length || !stranded.length) return;
+      // who goes: the largest group waiting on one island
+      const groups = new Map();
+      for (const u of stranded) { const k = at(u); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(u); }
+      let group = [];
+      for (const g of groups.values()) if (g.length > group.length) group = g;
+      let post = null, target = null, n = 99;
+      if (this.attacking && foes.length) {
+        target = foes.slice().sort((a, b) => D(a, home) - D(b, home))[0];
+        target = foes.find(f => f.type === 'hq' && f.land === target.land) || target;
+        // go in force: a boatload at a time only feeds their turrets. After two minutes of waiting, go with what there is.
+        if (!this.waitFrom) this.waitFrom = sim.tick;
+        const patient = sim.tick - this.waitFrom < 120 * R.TPS;
+        if (group.length < (patient ? 7 * cfg.boats : 5) || (patient && ready.length < cfg.boats)) return;
+        this.waitFrom = 0;
+      } else if (cfg.posts && sim.tick > Math.max(3600, this.nextPost || 0) && group.length >= 5) {
+        const team = sim.teamOf[this.pid];
+        post = sim.posts.filter(po => !(po.holder >= 0 && sim.teamOf[po.holder] === team)).sort((a, b) => D(a, home) - D(b, home)).slice(0, cfg.posts)[0];
+        if (!post || (sim.tick < this.peace && post.holder >= 0)) return;
+        target = post; n = 4; this.nextPost = sim.tick + 75 * R.TPS;
+      }
+      if (!target) return;
+      const beach = this.beach(target, home, blds, foes);
+      if (!beach) return;
+      group.sort((a, b) => D(a, ready[0]) - D(b, ready[0]));
+      const loads = [];
+      for (const b of ready) {
+        const l = { boat: b.id, ids: [] };
+        let room = b.def.cap;
+        for (let i = 0; i < group.length && room > 0 && n > 0;) { const s = sim.slots(group[i]); if (s <= room) { room -= s; n--; l.ids.push(group.splice(i, 1)[0].id); } else i++; }
+        if (l.ids.length) { loads.push(l); this.cmd({ type: 'load', ids: l.ids, target: b.id }); }
+      }
+      if (loads.length) this.op = { phase: 'load', t0: sim.tick, boats: loads.map(l => l.boat), load: loads, x: beach.x, y: beach.y, post };
+    }
+    // a landing place on the target's island: close to it, out of its turrets' reach if possible, and not too long a trip
+    beach(t, home, blds, foes) {
+      const guns = foes.filter(f => f.def.dmg);
+      let best = null, bs = 1e9;
+      for (const s of this.sim.shore) {
+        if (s.land !== t.land) continue;
+        const d = Math.hypot(s.x - t.x, s.y - t.y);
+        let c = d + 0.15 * Math.hypot(s.x - home.x, s.y - home.y);
+        for (const g of guns) if (Math.hypot(g.x - s.x, g.y - s.y) < g.def.range + 2) c += 8;
+        if (c < bs) { bs = c; best = s; }
+      }
+      return best;
     }
     // Something worth hitting with a fast squad: an enemy derrick or outpost, the farther from their HQs the better.
     raidTarget(foes, x, y, maxD) {

@@ -3,7 +3,7 @@
   'use strict';
   const R = window.RTS, game = R.game;
   const $ = id => document.getElementById(id);
-  let faction = 'liberty', difficulty = 'normal', theme = 'random', mode = 'sp', match = 'duel', style = 'random', peace = 0, level = 'normal';
+  let faction = 'liberty', difficulty = 'normal', theme = 'random', mode = 'sp', match = 'duel', style = 'random', peace = 0, level = 'normal', mapEvents = true;
   let net = null, room = null;
   let session = null;      // { code, key }: lets this browser rejoin a running multiplayer match
   let last = { kind: 'sp' };   // how the current match was started: 'sp' | 'net' | 'replay'
@@ -19,7 +19,8 @@
   };
   const PAR = { recruit: 12, easy: 12, normal: 16, hard: 20 };   // par time in minutes
   const clamp = v => Math.max(0, Math.min(100, v));
-  const pickTheme = seed => theme === 'random' ? R.THEME_ORDER[(seed >>> 5) % R.THEME_ORDER.length] : theme;
+  // land: survival and the challenges are fought on foot, so not on the Islands
+  const pickTheme = (seed, land) => theme === 'random' || (land && R.THEMES[theme].naval) ? R.THEME_RANDOM[(seed >>> 5) % R.THEME_RANDOM.length] : theme;
   const esc = t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
   const cap = t => t[0].toUpperCase() + t.slice(1);
 
@@ -45,12 +46,12 @@
   function fmt(secs) { secs = Math.floor(secs); return Math.floor(secs / 60) + ':' + String(secs % 60).padStart(2, '0'); }
 
   // ----- main menu -----
-  const fEl = $('factions');
+  const fEl = $('factions'), fInfo = {};
   fEl.innerHTML = R.FACTION_ORDER.map(id => {
     const f = R.FACTIONS[id], d = R.makeDefs(id);
     const roster = ['rifle', 'tank', f.unique, f.unique2].map(t => `<span><img src="${R.icon(id, t)}" alt="">${d.units[t].name}</span>`).join('');
-    return `<button class="faction" data-f="${id}" style="--c:${f.color}"><div class="fhead"><img class="emb" src="${R.emblemIcon(id)}" alt=""><div><h3>${f.name}</h3><em>${f.tagline}</em></div></div>` +
-      `<ul>${f.perks.map(x => `<li>${x}</li>`).join('')}</ul><div class="roster">${roster}</div></button>`;
+    fInfo[id] = `<ul>${f.perks.map(x => `<li>${x}</li>`).join('')}</ul><div class="roster">${roster}</div>`;
+    return `<button class="faction" data-f="${id}" style="--c:${f.color}"><img class="emb" src="${R.emblemIcon(id)}" alt=""><div><h3>${f.short}</h3><em>${f.tagline}</em></div></button>`;
   }).join('');
   $('themes').innerHTML = `<button data-t="random">Random</button>` + R.THEME_ORDER.map(t => `<button data-t="${t}">${R.THEMES[t].name}</button>`).join('');
   $('styles').innerHTML = `<button data-s="random">Random</button>` + R.AI_STYLE_ORDER.map(k => `<button data-s="${k}">${R.AI_STYLES[k].name}</button>`).join('');
@@ -59,6 +60,10 @@
   if (saved0.style === 'random' || R.AI_STYLES[saved0.style]) style = saved0.style;
   if ([0, 5, 10, 20].includes(saved0.peace)) peace = saved0.peace;
   if (saved0.level === 'story') level = 'story';
+  if (saved0.mapEvents === false) mapEvents = false;
+  if (R.FACTIONS[saved0.faction]) faction = saved0.faction;
+  if (R.THEMES[saved0.theme]) theme = saved0.theme;
+  if (['duel', 'ally', 'ffa'].includes(saved0.match)) match = saved0.match;
   $('mp-name').value = store.get('rts-name') || '';
   const myName = () => { const n = $('mp-name').value.trim(); store.set('rts-name', n); return n; };
 
@@ -73,7 +78,14 @@
     $('setup').classList.toggle('hidden', mode === 'st' || mode === 'rp');
     for (const b of document.querySelectorAll('.levels button')) b.classList.toggle('on', b.dataset.l === level);
     for (const m of ['st', 'sp', 'sv', 'ch', 'mp', 'rp']) $('pane-' + m).classList.toggle('hidden', mode !== m);
-    store.set('rts-setup', JSON.stringify({ difficulty, style, peace, level }));
+    store.set('rts-setup', JSON.stringify({ difficulty, style, peace, level, mapEvents, faction, theme, match }));
+    $('fdetail').innerHTML = fInfo[faction]; $('fdetail').style.setProperty('--c', R.FACTIONS[faction].color);
+    for (const b of $('mapevents').children) b.classList.toggle('on', (b.dataset.v === '1') === mapEvents);
+    const land = mode === 'sv' || mode === 'ch';
+    for (const b of $('themes').children) { const n = R.THEMES[b.dataset.t] && R.THEMES[b.dataset.t].naval; b.classList.toggle('hidden', land && !!n); if (b.dataset.t === 'random' && land && theme !== 'random' && R.THEMES[theme].naval) b.classList.add('on'); }
+    $('theme-note').textContent = !land && theme === 'islands' ? 'Every base is on its own island: build a Shipyard on the shore, and use Landing Craft to carry your army across.' : '';
+    $('quick').classList.toggle('hidden', !!room);
+    $('quick-note').textContent = `${R.FACTIONS[faction].short} · ${{ duel: 'duel', ally: '2 v 2', ffa: 'free-for-all' }[match]} vs ${cap(difficulty)} computer · ${theme === 'random' ? 'random map' : R.THEMES[theme].name}`;
     const best = store.get('rts-best-' + difficulty);
     $('best').textContent = match !== 'duel' ? 'Grades are recorded for duels.' : best ? `Best grade on ${difficulty}: ${best}` : `No victory on ${difficulty} yet`;
     $('style-note').textContent = style === 'random' ? 'Each computer picks its own style. You find out which at the end.' : `The computer is a ${R.AI_STYLES[style].name}: it ${R.AI_STYLES[style].desc.replace(/\.$/, '')}.`;
@@ -129,6 +141,8 @@
   $('modes').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { mode = b.dataset.m; refresh(); } });
   $('styles').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { style = b.dataset.s; refresh(); } });
   $('peaces').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { peace = +b.dataset.p; refresh(); } });
+  $('mapevents').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { mapEvents = b.dataset.v === '1'; refresh(); } });
+  $('quick-go').addEventListener('click', () => begin());
   $('bc-start').addEventListener('click', () => begin({ scenario: 'bootcamp' }));
 
   // ----- campaign and survival -----
@@ -200,12 +214,12 @@
     const ch = extra.challenge && R.challengeById(extra.challenge);
     const scenario = extra.scenario || (ch && ch.scenario) || undefined;
     last = { kind: 'sp', difficulty: ch ? ch.opp.ai : extra.scenario ? 'recruit' : difficulty, match: ch || extra.scenario ? 'duel' : match, extra, challenge: ch && ch.id, scenario: extra.scenario };
-    game.start({ seed, theme: ms ? ms.theme : extra.scenario === 'bootcamp' ? 'grass' : pickTheme(seed), players, me: 0, ff: extra.ff, scenario, level: ms || extra.scenario === 'survival' ? level : undefined, challenge: ch && ch.id });
+    game.start({ seed, theme: ms ? ms.theme : extra.scenario === 'bootcamp' ? 'grass' : pickTheme(seed, !!(ch || extra.scenario)), mapEvents: mapEvents && !ch && !extra.scenario, players, me: 0, ff: extra.ff, scenario, level: ms || extra.scenario === 'survival' ? level : undefined, challenge: ch && ch.id });
   }
   function watch(rep) {
     R.Snd.init(); show(null);
     last = { kind: 'replay', rep };
-    game.start({ seed: rep.seed, theme: rep.theme, players: rep.players, me: rep.me, replay: rep, scenario: rep.scenario, level: rep.level });
+    game.start({ seed: rep.seed, theme: rep.theme, players: rep.players, me: rep.me, replay: rep, scenario: rep.scenario, level: rep.level, mapEvents: rep.mapEvents });
   }
   function stopWait() { clearInterval(waitTimer); waitTimer = null; game.wait(null); }
   function clearSession() { session = null; try { sessionStorage.removeItem('rts-session'); } catch (e) { /* storage unavailable */ } }
@@ -261,7 +275,7 @@
     last = { kind: 'net' };
     session = { code: m.code, key: m.key };
     try { sessionStorage.setItem('rts-session', JSON.stringify(session)); } catch (e) { /* storage unavailable */ }
-    game.start({ net: n, me: m.you, players: m.players, seed: m.seed, theme: m.theme, match: m.match });
+    game.start({ net: n, me: m.you, players: m.players, seed: m.seed, theme: m.theme, match: m.match, mapEvents: true });
   }
   // The connection dropped mid-match: keep trying to get back in. The server holds our place for a minute
   // and pauses the match for everyone meanwhile; on return it sends the turns we missed.

@@ -10,7 +10,7 @@
   // Only + - * / here: unlike Math.cos, those give identical results in every browser, which lockstep multiplayer needs.
   R.DAY_SECS = 720;
   R.NIGHT_SIGHT = { unit: 0.35, building: 0.15 };     // sight lost at full night
-  R.REPLAY_V = 6;                                       // bump when a change makes older replays play back differently
+  R.REPLAY_V = 7;                                       // bump when a change makes older replays play back differently
   const ss = (a, b, x) => { const t = x <= a ? 0 : x >= b ? 1 : (x - a) / (b - a); return t * t * (3 - 2 * t); };
   // phase 0..1 through the day (0.5 is midnight); night 0..1; warm 0..1 is the orange of sunset and sunrise
   R.daylight = function (tick) {
@@ -55,6 +55,16 @@
     transport: { name: 'Transport Helicopter', key: 't', cash: 220, oil: 60, supply: 2, hp: 280, speed: 4.6, armor: 'light',
       dmg: 0, range: 0, cd: 1, sight: 8, time: 16, r: 0.5, from: 'airfield', veh: 1, air: 1, cap: 8,
       desc: 'Unarmed airlifter. Carries infantry over any terrain and drops them by parachute.' },
+    // --- ships: nav units sail on water only. Islands map. ---
+    gunboat: { name: 'Patrol Boat', key: 'b', cash: 160, oil: 40, supply: 2, hp: 260, speed: 3.6, armor: 'light',
+      dmg: 17, dtype: 'shell', range: 5.5, cd: 0.8, sight: 9, time: 12, r: 0.45, from: 'shipyard', veh: 1, nav: 1,
+      desc: 'Fast, cheap warship. Hunts Landing Craft and guards your coast.' },
+    destroyer: { name: 'Destroyer', key: 'd', cash: 380, oil: 130, supply: 4, hp: 620, speed: 2.3, armor: 'heavy',
+      dmg: 48, dtype: 'explosive', splash: 0.9, range: 9, cd: 2.6, sight: 9, time: 24, r: 0.7, from: 'shipyard', req: 'factory', veh: 1, nav: 1,
+      desc: 'Big guns for shelling the shore from out of reach. Escort it against swarms of small boats.' },
+    lander: { name: 'Landing Craft', key: 'c', cash: 140, oil: 20, supply: 1, hp: 420, speed: 3.0, armor: 'light',
+      dmg: 0, range: 0, cd: 1, sight: 7, time: 12, r: 0.6, from: 'shipyard', veh: 1, nav: 1, cap: 9,
+      desc: 'Unarmed. Ferries infantry, Workers and vehicles to other islands. Holds 9 infantry; a vehicle takes the room of 3.' },
     // --- faction elites ---
     drone: { name: 'Reaper Drone', key: 'u', cash: 320, oil: 120, supply: 3, hp: 240, speed: 4.2, armor: 'light',
       dmg: 34, dtype: 'rocket', range: 6, cd: 1.4, sight: 10, time: 20, r: 0.42,
@@ -106,6 +116,13 @@
     turret: { name: 'Gun Turret', key: 'g', cash: 150, oil: 0, hp: 500, time: 12, w: 1, h: 1, sight: 8, req: 'barracks',
       dmg: 18, dtype: 'shell', range: 6.5, cd: 0.7, garrison: 3,
       desc: 'Base defense. Engages anything in range, including drones. Up to 3 infantry can man it: right-click it with infantry selected. Each fires its own weapon from it, with 1 extra range.' },
+    // Walls and gates: single tiles, dragged out in lines. A wall stops everyone; a gate lets its owner's side through.
+    wall: { name: 'Wall', key: 'c', cash: 15, oil: 0, hp: 450, time: 1.5, w: 1, h: 1, sight: 1, wall: 1,
+      desc: 'Blocks everyone on the ground. Click and drag to lay a line. Leave a gap for a Gate.' },
+    gate: { name: 'Gate', key: 'o', cash: 40, oil: 0, hp: 600, time: 3, w: 1, h: 1, sight: 2, wall: 1, gate: 1,
+      desc: 'Opens for you and your allies, and stays shut for enemies. Click and drag for a wider one.' },
+    shipyard: { name: 'Shipyard', key: 'y', cash: 300, oil: 0, hp: 900, time: 20, w: 3, h: 2, sight: 7, req: 'barracks', naval: 1,
+      desc: 'Builds ships. Must stand right on the shore.' },
     // splash defense: weak against one target, brutal against a crowd. Cannot hit what is right next to it, or aircraft.
     bunker: { name: 'Mortar Bunker', key: 'k', cash: 300, oil: 60, hp: 900, time: 22, w: 2, h: 2, sight: 9, req: 'factory',
       dmg: 38, dtype: 'explosive', splash: 1.7, range: 8.5, minRange: 2.5, noAir: 1, cd: 2.6,
@@ -131,7 +148,8 @@
         apply(d) { for (const u of Object.values(d.units)) u.sight += 2; for (const b of Object.values(d.buildings)) b.sight += 2; d.buildings.turret.range += 1.5; } },
       names: { worker: 'Engineer', rifle: 'Marine', rocket: 'Javelin Team', buggy: 'Recon Jeep', tank: 'Liberator MBT', artillery: 'Paladin Howitzer',
         transport: 'Osprey Tiltrotor', airfield: 'Airbase',
-        hq: 'Forward HQ', farm: 'Supply Depot', barracks: 'Barracks', factory: 'Motor Pool', techlab: 'R&D Lab', turret: 'Guard Tower', bunker: 'Fire Base', silo: 'Uplink Station' },
+        hq: 'Forward HQ', farm: 'Supply Depot', barracks: 'Barracks', factory: 'Motor Pool', techlab: 'R&D Lab', turret: 'Guard Tower', bunker: 'Fire Base', silo: 'Uplink Station',
+        shipyard: 'Naval Base', gunboat: 'Cutter', destroyer: 'Resolute Destroyer' },
       mod(d) {
         for (const u of Object.values(d.units)) { if (u.range > 1) u.range = +(u.range * 1.15).toFixed(2); u.hp = Math.round(u.hp * 1.05); cost(u, 1.1); }
         d.buildings.derrick.oilRate = +(d.buildings.derrick.oilRate * 1.3).toFixed(2);
@@ -148,7 +166,8 @@
         apply(d) { for (const u of Object.values(d.units)) if (u.veh) u.regen = 0.01; } },
       names: { worker: 'Worker', rifle: 'Motor Rifleman', rocket: 'RPG Trooper', buggy: 'BTR Scout', tank: 'Medved Tank', artillery: 'Msta Howitzer',
         transport: 'Condor Helicopter', airfield: 'Aerodrome',
-        hq: 'Federal Command', farm: 'Kolkhoz', barracks: 'Barracks', factory: 'Tank Works', techlab: 'Institute', turret: 'Bunker Gun', bunker: 'Mortar Redoubt', silo: 'Missile Silo' },
+        hq: 'Federal Command', farm: 'Kolkhoz', barracks: 'Barracks', factory: 'Tank Works', techlab: 'Institute', turret: 'Bunker Gun', bunker: 'Mortar Redoubt', silo: 'Missile Silo',
+        shipyard: 'Drydock', gunboat: 'Osa Boat', destroyer: 'Kodiak Cruiser' },
       mod(d) {
         for (const u of Object.values(d.units)) if (u.veh) { u.hp = Math.round(u.hp * 1.25); u.speed = +(u.speed * 0.95).toFixed(2); }
         for (const k of ['tank', 'juggernaut']) d.units[k].dmg = Math.round(d.units[k].dmg * 1.15);
@@ -164,7 +183,8 @@
         apply(d) { for (const u of Object.values(d.units)) u.time = +(u.time * 0.75).toFixed(1); } },
       names: { worker: 'Laborer', rifle: 'Conscripts', rocket: 'RPG Team', buggy: 'Technical', tank: 'Chonma Tank', artillery: 'Koksan Gun',
         transport: 'Colt Biplane', airfield: 'Airstrip',
-        hq: 'Party Headquarters', farm: 'Collective Farm', barracks: 'Conscription Office', factory: 'Tractor Plant', techlab: 'Rocket Institute', turret: 'Gun Nest', bunker: 'Mortar Nest', silo: 'Rocket Battery' },
+        hq: 'Party Headquarters', farm: 'Collective Farm', barracks: 'Conscription Office', factory: 'Tractor Plant', techlab: 'Rocket Institute', turret: 'Gun Nest', bunker: 'Mortar Nest', silo: 'Rocket Battery',
+        shipyard: 'Boat Collective', gunboat: 'Armed Trawler', destroyer: "People's Frigate" },
       descs: { rifle: 'Two cheap conscripts per order. Strength in numbers.' },
       mod(d) {
         for (const u of Object.values(d.units)) { cost(u, 0.8); u.time = +(u.time * 0.7).toFixed(1); u.hp = Math.round(u.hp * 0.85); }
@@ -183,7 +203,8 @@
       apply(d) { for (const u of Object.values(d.units)) if (u.horde) u.horde = 1.45; } },
     names: { worker: 'Construction Crew', rifle: 'Guardsman', rocket: 'Red Arrow Team', buggy: 'Lynx Scout', tank: 'Tiger Tank', artillery: 'Thunder Gun',
       transport: 'Crane Airlifter', airfield: 'Air Corps Field',
-      hq: 'Central Command', farm: 'Granary', barracks: 'Garrison', factory: 'Heavy Industry Plant', techlab: 'Weapons Bureau', turret: 'Sentry Gun', bunker: 'Thunder Bunker', silo: 'Firestorm Battery' },
+      hq: 'Central Command', farm: 'Granary', barracks: 'Garrison', factory: 'Heavy Industry Plant', techlab: 'Weapons Bureau', turret: 'Sentry Gun', bunker: 'Thunder Bunker', silo: 'Firestorm Battery',
+      shipyard: 'Harbor Works', gunboat: 'Pearl Boat', destroyer: 'Jade Destroyer' },
     mod(d) {
       for (const b of Object.values(d.buildings)) { cost(b, 0.75); b.time = +(b.time * 0.6).toFixed(1); }
       for (const u of Object.values(d.units)) { if (u.veh) u.oil = round5(u.oil * 1.15); if (u.dmg) u.horde = 1.25; }
@@ -204,7 +225,7 @@
       levels: [{ cash: 200, oil: 0, time: 40 }, { cash: 350, oil: 100, time: 60 }] },
     architects: { name: 'Architects', key: 'r', desc: 'Buildings go up 20% faster, per level.',
       levels: [{ cash: 200, oil: 0, time: 40 }, { cash: 350, oil: 100, time: 60 }] },
-    fortify: { name: 'Fortifications', key: 'f', desc: 'Turrets and Mortar Bunkers get 30% more health and 1 more range, per level. Does not raise the Worker price.',
+    fortify: { name: 'Fortifications', key: 'f', desc: 'Turrets and Mortar Bunkers get 30% more health and 1 more range, per level. Walls and gates get the health too. Does not raise the Worker price.',
       levels: [{ cash: 250, oil: 50, time: 45 }, { cash: 400, oil: 150, time: 60 }] }
   };
   R.RESEARCH_ORDER = ['weapons', 'armor', 'doctrine', 'mineral', 'petroleum', 'architects', 'fortify'];
@@ -219,6 +240,18 @@
   // Holding one pays cash every second and lights up the area around it.
   R.GARRISON_RANGE = 1;   // extra range for infantry firing from inside a turret
   R.POST = { radius: 3.5, capture: 12, cash: 3, sight: 8 };
+  // Commander powers: points come from destroying enemy assets and taking outposts, and buy one-off help.
+  R.CP = { per: 250, post: 1, max: 12, cool: 40 };      // $ destroyed per point; points per outpost taken; most you can bank; seconds before the same power again
+  R.POWERS = {
+    spy: { name: 'Spy Plane', cost: 2, r: 9, secs: 20, any: 1, desc: 'Reveals an area anywhere on the map for 20 seconds.' },
+    supply: { name: 'Supply Drop', cost: 3, cash: 500, oil: 100, desc: 'Parachutes in a crate worth $500 and 100 oil. Move a ground unit onto it. Anyone can take it, so choose a safe spot.' },
+    repair: { name: 'Emergency Repairs', cost: 3, r: 6, heal: 0.5, any: 1, desc: 'Restores half the health of every friendly unit and building in the area at once.' },
+    paras: { name: 'Paratroopers', cost: 5, units: { rifle: 6, rocket: 2 }, desc: 'Eight infantry drop onto any ground you have explored.' }
+  };
+  R.POWER_ORDER = ['spy', 'supply', 'repair', 'paras'];
+  // Map events: something happens in the middle of the map every few minutes. Seconds.
+  R.EVENTS = { first: 210, gap: 130, vary: 80, crate: 150, storm: 45, stormSight: 0.55 };
+  R.STORMS = { grass: 'Thick fog', desert: 'Sandstorm', snow: 'Blizzard', islands: 'Sea squall' };
   R.STRIKE_WARN = 80;   // ticks between a superweapon launch and its first blast
   // how far from the aim point a strike can reach: the size of its warning marker, and what the computer aims with
   R.strikeReach = k => k.radius + (k.spread || 0) + (k.line || 0) / 2;
@@ -237,9 +270,11 @@
   R.THEMES = {
     grass:  { name: 'Grassland', water: 0.30, trees: 0.68, rock: 0.012 },
     desert: { name: 'Desert',    water: 0,    lakes: 2, trees: 0.77, rock: 0.012 },
-    snow:   { name: 'Winter',    water: 0.31, trees: 0.63, rock: 0.015 }
+    snow:   { name: 'Winter',    water: 0.31, trees: 0.63, rock: 0.015 },
+    islands: { name: 'Islands',  water: 0,    trees: 0.74, rock: 0.012, naval: 1 }
   };
-  R.THEME_ORDER = ['grass', 'desert', 'snow'];
+  R.THEME_ORDER = ['grass', 'desert', 'snow', 'islands'];
+  R.THEME_RANDOM = ['grass', 'desert', 'snow'];     // Islands plays so differently that you only get it by choosing it
 
   // Per-player definitions with faction names and modifiers applied.
   R.makeDefs = function (fid) {

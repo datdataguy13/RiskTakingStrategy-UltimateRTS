@@ -28,7 +28,7 @@
     return { x: a.x + dx / l * d, y: a.y + dy / l * d, dx: dx / l, dy: dy / l };
   }
   R.SCENARIOS = Object.assign(R.SCENARIOS || {}, {
-    bootcamp: { setup(sim, me) { sim.players[me].cash += 400; } },
+    bootcamp: { setup(sim, me) { sim.players[me].cash += 400; sim.powers = false; } },
     hold: {
       setup(sim, me) {
         const p = sim.players[me], h = p.home, t = toward(sim, me, 6), side = [-t.dy, t.dx];
@@ -174,6 +174,8 @@
     { id: 'lab', test: c => { const l = c.blds.find(b => b.type === 'techlab' && b.built && !b.res); return l && c.p.cash > 700 && c.p.oil > 200 && `Your ${c.B.techlab.name} is idle. Select it to research upgrades.`; } },
     { id: 'post', test: c => c.t > 240 && c.sim.posts.length && !c.sim.posts.some(po => po.holder >= 0 && c.sim.teamOf[po.holder] === c.sim.teamOf[c.me]) &&
         `Outposts pay $${R.POST.cash} a second. Send a few troops to stand in one's circle to claim it.` },
+    { id: 'power', test: c => c.sim.powers && c.p.cp >= 3 && `You have ${Math.floor(c.p.cp)} command points. Spend them on the right: a Supply Drop is $${R.POWERS.supply.cash}, or call in Paratroopers for ${R.POWERS.paras.cost}.` },
+    { id: 'yard', test: c => c.sim.naval && c.t > 150 && c.has.barracks && !c.has.shipyard && !c.pending.shipyard && `Build a ${c.B.shipyard.name} on the shore (Y). You need ships to reach the enemy.` },
     { id: 'silo', test: c => { const s = c.blds.find(b => b.type === 'silo' && b.built && b.charge >= b.def.charge * TPS + 20 * TPS); return s && `Your ${c.p.strike.name} is ready. Select the ${c.B.silo.name}, press L and click a target.`; } }
   ];
 

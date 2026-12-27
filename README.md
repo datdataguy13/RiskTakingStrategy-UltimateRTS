@@ -11,6 +11,7 @@ No install and no build step. It is plain HTML, CSS and JavaScript.
 That site is the game against computer players, plus replays. Multiplayer needs the game server, which is hosted separately (see Hosting).
 
 - **New to strategy games?** Press **Start Boot Camp** on the main menu. It walks you through your first battle one step at a time, with an arrow pointing at what to click.
+- **Quick Play:** the button at the top of the menu starts a battle with your last settings.
 - **Campaign:** six story missions about stolen coffee, on the Campaign tab (below).
 - **Survival:** endless waves, on the Survival tab (below).
 - **vs Computer:** open `index.html` in Chrome. Choose a duel, a 2 v 2 with a computer ally, or a 4-way free-for-all, then the difficulty, the computer's style and an optional ceasefire.
@@ -66,6 +67,31 @@ Missions live in `js/missions.js` (dialogue, setup and rules) and `js/story.js` 
 ## Survival
 
 Keep your Command Center standing against waves that keep growing. A red marker shows where the next wave gathers. Every third wave you beat, pick one of three rewards; every fifth wave is a boss. Your best score is saved.
+
+## Commander powers
+
+Destroying enemy units and buildings earns command points (1 per $250), and so does taking an outpost. Spend them from the panel on the right, or with `Shift`+`1`–`4`, then click the map:
+
+| Power | Points | Effect |
+|---|---|---|
+| Spy Plane | 2 | reveals an area anywhere for 20 seconds |
+| Supply Drop | 3 | a crate worth $500 and 100 oil: move a ground unit onto it |
+| Emergency Repairs | 3 | friendly units and buildings in the area regain half their health |
+| Paratroopers | 5 | eight infantry land on any ground you have explored |
+
+You can bank 12 points, and each power needs 40 seconds before it can be used again. The computer does not use powers. They are off in the campaign and Boot Camp.
+
+## Map events
+
+Every few minutes something happens in the middle of the map: a **supply crate** lands (cash, oil, troops or a promotion for whoever reaches it first), a **rich ore vein** appears, or a **storm** shortens everyone's sight for 45 seconds. Turn them off on the vs Computer tab. They are always on in multiplayer and off in the campaign, Survival and challenges.
+
+## Walls and gates
+
+Pick a Wall (`C`) or Gate (`O`), then click and drag to lay a line; one Worker builds it all. Gates open for you and your allies only. Enemies who cannot find a way round shoot their way through. Walls must be within 9 tiles of your other buildings.
+
+## Islands
+
+On the **Islands** battlefield every base has its own island. Build a **Shipyard** (`Y`) on the shore for Patrol Boats, Destroyers and Landing Craft. To move an army, select it and right-click a Landing Craft (9 infantry, or 3 vehicles), then right-click land with the boat selected. Transport aircraft and paratroopers work too. The computer builds fleets and lands troops on your beaches. Random never picks Islands, and Survival and the challenges are not played there.
 
 ## Challenges and medals
 
@@ -158,6 +184,10 @@ Each faction's troops have a personality. They react to promotions, superweapons
 | Pause | `P` (you can still give orders) |
 | Menu | `Esc` with nothing selected |
 | Game speed (vs Computer) | `-` slower, `+` faster |
+| Queue orders | hold `Shift` while giving them |
+| Next idle Worker | `.` |
+| Whole army | `/` (twice to jump to it) |
+| Commander powers | `Shift`+`1`–`4`, then click |
 
 ## Tests
 
@@ -172,6 +202,8 @@ node test/net-test.js      # two clients and a computer player through the real 
 node test/econ-test.js     # derrick crews, worker specialists, start corners and map widening
 node test/ai-style-test.js # computer styles, outposts, the Mortar Bunker and manned turrets
 node test/casual-test.js   # Recruit, ceasefires, the Boot Camp opponent, challenges, scenarios, medals, no superweapon limit
+node test/field-test.js    # commander powers, map events, walls and gates, queued orders
+node test/sea-test.js      # the Islands map, ships, landings, and computer players at war across the sea
 node test/story-all.js     # every mission can be won on both difficulties, Survival gets harder and ends, replays match
 ```
 

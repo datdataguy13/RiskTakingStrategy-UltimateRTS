@@ -5,7 +5,7 @@
 (function (G) {
   'use strict';
   const R = G.RTS, TPS = R.TPS;
-  const ALL_BUILDINGS = ['hq', 'farm', 'barracks', 'derrick', 'factory', 'techlab', 'airfield', 'turret', 'bunker', 'silo'];
+  const ALL_BUILDINGS = ['hq', 'farm', 'barracks', 'derrick', 'factory', 'techlab', 'airfield', 'turret', 'bunker', 'silo', 'wall', 'gate', 'shipyard'];
   const PINK = '#ff5fb0';     // B.A.R.I.S.T.A.'s color
 
   // The cast. pitch and rate shape the spoken voice.
@@ -25,7 +25,8 @@
       this.rnd = R.rng32(sim.seed ^ 0x51f15e);
       this.flags = {}; this.st = {}; this.queue = []; this.freeAt = 0; this.ending = null;
       this.goals = []; this.guide = null; this.timer = null; this.choice = null;
-      sim.script = this;
+      sim.script = this; sim.wild = null;                        // no random events
+      if (def.id !== 'survival') sim.powers = false;             // the missions are balanced without commander powers
       if (sim.players.length === 2) for (const p of sim.players) p.keep = true;   // the script decides who has lost
     }
     get secs() { return this.sim.tick / TPS; }

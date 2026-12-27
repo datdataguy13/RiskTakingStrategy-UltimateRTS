@@ -21,7 +21,7 @@
   //    scenario: a training mission or challenge (coach.js), which can change the starting position.
   game.start = function (o) {
     this.opts = o; this.net = o.net || null; this.me = o.me || 0;
-    const sim = this.sim = new R.Sim({ seed: o.seed, theme: o.theme, size: (R.missionById(o.scenario) || {}).size, players: o.players.map(p => ({ faction: p.faction, team: p.team, ai: !!p.ai, name: p.name, ban: p.ban })) });
+    const sim = this.sim = new R.Sim({ seed: o.seed, theme: o.theme, size: (R.missionById(o.scenario) || {}).size, players: o.players.map(p => ({ faction: p.faction, team: p.team, ai: !!p.ai, name: p.name, ban: p.ban })), mapEvents: !!o.mapEvents });
     const sc = R.SCENARIOS && R.SCENARIOS[o.scenario];
     if (sc && sc.setup) { sc.setup(sim, this.me, o); sim.recalc(); sim.updateFog(); }
     // computer players think on this machine. In multiplayer every client runs the same ones and reaches the same decisions.
@@ -31,7 +31,7 @@
     if (o.net) { o.net.pre = () => { for (const b of this.bots) b.update(); }; o.net.onCmd = c => this.log.push([sim.tick, c]); }
     if (this.rend) this.rend.dispose();
     this.rend = new R.Renderer(cv, mm, sim, this.me);
-    this.sel = []; this.groups = {}; this.mode = null; this.box = null; this.alert = null; this.lastAlertTick = -999;
+    this.sel = []; this.groups = {}; this.mode = null; this.box = null; this.line = null; this.alert = null; this.lastAlertTick = -999;
     this.paused = false; this.menu = false; this.over = false; this.acc = 0; this.speed = 1; this.cardKey = ''; this.keys = {}; this.hudTick = 5; this.outSeen = false;
     this.dark = undefined; this.spam = { key: '', at: 0, n: 0 }; this.quipAt = {}; this.idleRuns = 0; this.idleCheck = 0;
     for (let i = 0; i < (o.ff || 0) && !o.net && sim.winner < 0; i++) { localTick(); sim.events.length = 0; }
@@ -92,7 +92,7 @@
       for (const k of ['style', 'peace', 'passive', 'ban']) if (p[k]) r[k] = p[k];
       return r;
     };
-    return { v: R.REPLAY_V, date: Date.now(), seed: o.seed, theme: this.sim.theme, players: o.players.map(keep), scenario: o.scenario || undefined, level: o.level || undefined,
+    return { v: R.REPLAY_V, date: Date.now(), seed: o.seed, theme: this.sim.theme, players: o.players.map(keep), scenario: o.scenario || undefined, level: o.level || undefined, mapEvents: o.mapEvents || undefined,
       me: this.me, ticks: this.sim.tick, winner: this.sim.winner, log: this.log };
   };
   // ----- troop chatter (voice-lines.js) -----
@@ -199,6 +199,62 @@
     return { type, tx, ty, ok: !this.sim.canPlace(this.me, type, tx, ty) };
   };
 
+  // the tiles of a wall being dragged from its first tile to the cursor: a straight run with square corners, no diagonal gaps
+  game.wallLine = function () {
+    if (!this.line) return null;
+    const type = this.mode && this.mode.place;
+    if (!type) return null;
+    const w = this.world(), x1 = Math.floor(w.x), y1 = Math.floor(w.y), out = [], p = this.sim.players[this.me], price = p.defs.buildings[type].cash;
+    let x = this.line.tx, y = this.line.ty, cash = p.cash;
+    const dx = Math.abs(x1 - x), dy = Math.abs(y1 - y), sx = Math.sign(x1 - x), sy = Math.sign(y1 - y);
+    for (let i = 0, ix = 0, iy = 0; i < 60; i++) {
+      const ok = cash >= price && !this.sim.canPlace(this.me, type, x, y);
+      if (ok) cash -= price;
+      out.push({ tx: x, ty: y, ok });
+      if (x === x1 && y === y1) break;
+      if ((1 + 2 * ix) * dy < (1 + 2 * iy) * dx) { ix++; x += sx; } else { iy++; y += sy; }
+    }
+    return out;
+  };
+  // ----- commander powers -----
+  const pw = $('powers');
+  pw.innerHTML = `<div class="ph" data-tip="Command points\nEarn 1 for every $${R.CP.per} of enemy units and buildings you destroy, and ${R.CP.post} for each outpost you take. You can bank ${R.CP.max}.">Command <b id="cp">0</b></div>` +
+    R.POWER_ORDER.map((k, i) => `<button data-p="${k}" data-tip="${esc(R.POWERS[k].name + '\n' + R.POWERS[k].desc + '\nThen click the map or minimap.')}"><i>⇧${i + 1}</i><b>${esc(R.POWERS[k].name)}</b><span></span></button>`).join('');
+  game.power = function (key) {
+    if (this.watching() || !this.sim.powers || !R.POWERS[key]) return;
+    if (this.mode && this.mode.power === key) { this.mode = null; return; }
+    const why = this.sim.canPower(this.me, key);
+    if (why) return this.say(why, true);
+    this.mode = { power: key }; Snd.play('click');
+  };
+  game.usePower = function (x, y) {
+    const key = this.mode.power, why = this.sim.canPower(this.me, key, x, y);
+    if (why) return this.say(why, true);
+    this.cmd({ type: 'power', key, x, y }); this.mode = null; Snd.play('click');
+  };
+  pw.addEventListener('mousedown', e => { const b = e.target.closest('button'); if (b && e.button === 0) { e.stopPropagation(); game.power(b.dataset.p); } });
+  // ----- quick selection -----
+  game.idleWorkers = function () { return this.sim.ents.filter(u => u.kind === 'unit' && u.owner === this.me && !u.dead && u.type === 'worker' && u.order.type === 'idle'); };
+  game.army = function () { return this.sim.ents.filter(u => u.kind === 'unit' && u.owner === this.me && !u.dead && u.def.dmg); };
+  // each press goes to the next idle Worker
+  game.nextIdle = function () {
+    const us = this.idleWorkers();
+    if (!us.length) return this.say('No idle ' + this.sim.players[this.me].defs.units.worker.name + 's');
+    const u = us.find(v => v.id > (this.lastIdle || 0)) || us[0];
+    this.lastIdle = u.id; this.sel = [u.id]; this.rend.center(u.x, u.y);
+  };
+  // select every armed unit; pressing it again jumps to them
+  game.selectArmy = function () {
+    const us = this.army(), now = performance.now();
+    if (!us.length) return this.say('No army yet');
+    this.sel = us.map(u => u.id);
+    if (now - (this.armyAt || 0) < 500) this.rend.center(us.reduce((a, u) => a + u.x, 0) / us.length, us.reduce((a, u) => a + u.y, 0) / us.length);
+    else this.selectAck(this.sel);
+    this.armyAt = now;
+  };
+  $('b-idle').addEventListener('click', () => { if (game.running && !game.watching()) game.nextIdle(); });
+  $('b-army').addEventListener('click', () => { if (game.running && !game.watching()) game.selectArmy(); });
+
   // ----- command card -----
   game.card = function () {
     const s = this.sim, p = s.players[this.me], items = [], one = this.single();
@@ -236,7 +292,7 @@
       items.push({ act: 'cancel', name: 'Cancel', key: 'x', cost: 'last in queue', lock: !one.queue.length, tip: 'Cancel the last queued unit for a full refund.' });
     } else {
       for (const [t, d] of Object.entries(p.defs.buildings)) {
-        if (p.ban && p.ban.includes(t)) continue;
+        if ((p.ban && p.ban.includes(t)) || (d.naval && !s.naval)) continue;
         const need = d.req && !s.has(this.me, d.req);
         items.push({ act: 'build:' + t, icon: R.icon(p.faction, t, p.color), name: d.name, key: d.key, cost: costOf(d), lock: need, poor: p.cash < d.cash || p.oil < d.oil, on: this.mode && this.mode.place === t,
           tip: `${d.desc}${need ? `\nRequires ${p.defs.buildings[d.req].name}` : ''}` });
@@ -244,7 +300,8 @@
       if (this.ownUnits().some(u => u.type === 'worker'))
         items.push({ act: 'repair', name: 'Repair', key: 'e', cost: 'then click', on: this.mode === 'repair', tip: 'Send the selected Workers to repair a damaged building or finish a construction site. Repairs cost a little cash.\nShortcut: right-click the building with Workers selected.' });
       if (this.ownUnits().some(u => u.cargo && u.cargo.length))
-        items.push({ act: 'drop', name: 'Paradrop', key: 'u', cost: 'then click', on: this.mode === 'drop', tip: 'The selected transports fly to the point you click and parachute their troops there.\nClick right under a transport to unload on the spot.' });
+        items.push(this.ownUnits().some(u => u.def.nav && u.cargo && u.cargo.length) ? { act: 'drop', name: 'Land Troops', key: 'u', cost: 'then click', on: this.mode === 'drop', tip: 'The Landing Craft sail to the shore nearest the point you click and everyone gets off.\nShortcut: right-click land.' }
+          : { act: 'drop', name: 'Paradrop', key: 'u', cost: 'then click', on: this.mode === 'drop', tip: 'The selected transports fly to the point you click and parachute their troops there.\nClick right under a transport to unload on the spot.' });
       if (this.ownUnits().length) {
         items.push({ act: 'amove', name: 'Attack-Move', key: 'a', cost: 'then click', on: this.mode === 'amove', tip: 'Advance to a point, engaging anything on the way.' });
         items.push({ act: 'stop', name: 'Stop', key: 's', cost: '', tip: 'Halt and hold here.' });
@@ -285,28 +342,40 @@
   };
 
   // ----- orders -----
-  game.smartOrder = function (x, y) {
+  // Shift adds the order to the end of the list; without it, the order replaces whatever they were doing
+  game.order = function (c, queue) { if (queue) c.queue = true; this.cmd(c); };
+  // on the Islands map: is this spot out of walking reach for these units?
+  game.overseas = function (us, x, y) {
+    const s = this.sim, walk = us.filter(u => !u.def.air && !u.def.nav);
+    if (!s.naval || !walk.length) return false;
+    const f = s.nearestFree(x, y), k = s.landAt(f.x, f.y);
+    return !!k && walk.every(u => { const j = s.landAt(u.x, u.y); return j && j !== k; });
+  };
+  game.smartOrder = function (x, y, q) {
     const us = this.ownUnits(), one = this.single();
     if (us.length) {
       const ids = us.map(u => u.id), t = this.pick(x, y);
-      if (t && this.sim.hostile(this.me, t.owner)) { this.cmd({ type: 'attack', ids, target: t.id }); this.rend.ping(t.x, t.y, '#ff5a5a'); if (us.some(u => u.def.dmg)) Snd.ack(this.sim.players[this.me].faction, 'attack'); }
-      else if (t && t.owner === this.me && t.cargo && us.some(u => u.def.armor === 'inf')) {
-        if (t.cargo.length >= t.def.cap) this.say('That transport is full', true);
-        else { this.cmd({ type: 'load', ids, target: t.id }); this.rend.ping(t.x, t.y, '#7fd0ff'); }
+      if (t && this.sim.hostile(this.me, t.owner)) { this.order({ type: 'attack', ids, target: t.id }, q); if (this.overseas(us, t.x, t.y)) this.say('They cannot walk there: use Landing Craft or a transport'); this.rend.ping(t.x, t.y, '#ff5a5a'); if (us.some(u => u.def.dmg)) Snd.ack(this.sim.players[this.me].faction, 'attack'); }
+      else if (t && t.owner === this.me && t.cargo && us.some(u => u !== t && (u.def.armor === 'inf' || (t.def.nav && !u.def.air && !u.def.nav)))) {
+        if (this.sim.load(t) >= t.def.cap) this.say('That transport is full', true);
+        else { this.order({ type: 'load', ids: ids.filter(i => i !== t.id), target: t.id }, q); this.rend.ping(t.x, t.y, '#7fd0ff'); }
       }
       else if (t && t.owner === this.me && t.garrison && t.built && us.some(u => u.def.armor === 'inf' && u.def.dmg)) {
         const room = t.def.garrison - t.garrison.length, inf = us.filter(u => u.def.armor === 'inf' && u.def.dmg);
         if (room <= 0) this.say(`That ${t.def.name} is fully manned`, true);
-        else { this.cmd({ type: 'garrison', ids: inf.slice(0, room).map(u => u.id), target: t.id }); this.rend.ping(t.x, t.y, '#7fd0ff'); if (inf.length > room) this.say(`Only ${room} more fit inside`); }
+        else { this.order({ type: 'garrison', ids: inf.slice(0, room).map(u => u.id), target: t.id }, q); this.rend.ping(t.x, t.y, '#7fd0ff'); if (inf.length > room) this.say(`Only ${room} more fit inside`); }
       }
-      else if (t && this.fixable(t) && us.some(u => u.type === 'worker')) { this.cmd({ type: 'repair', ids, target: t.id }); this.rend.ping(t.x, t.y, '#ffd65a'); }
-      else if (t && t.kind === 'ore' && us.some(u => u.type === 'worker')) { this.cmd({ type: 'gather', ids, target: t.id }); this.rend.ping(t.x, t.y, '#ffe27a'); }
+      else if (t && this.fixable(t) && us.some(u => u.type === 'worker')) { this.order({ type: 'repair', ids, target: t.id }, q); this.rend.ping(t.x, t.y, '#ffd65a'); }
+      else if (t && t.kind === 'ore' && us.some(u => u.type === 'worker')) { this.order({ type: 'gather', ids, target: t.id }, q); this.rend.ping(t.x, t.y, '#ffe27a'); }
       else if (t && t.owner === this.me && t.type === 'derrick' && us.some(u => u.type === 'worker')) {
         const ws = us.filter(u => u.type === 'worker'), room = t.def.crew - t.crew.length;
         if (room <= 0) this.say('That derrick already has a full crew', true);
-        else { this.cmd({ type: 'crew', ids: ws.slice(0, room).map(u => u.id), target: t.id }); this.rend.ping(t.x, t.y, '#c89bff'); if (ws.length > room) this.say(`Only ${room} more can crew that derrick`); }
+        else { this.order({ type: 'crew', ids: ws.slice(0, room).map(u => u.id), target: t.id }, q); this.rend.ping(t.x, t.y, '#c89bff'); if (ws.length > room) this.say(`Only ${room} more can crew that derrick`); }
       }
-      else { this.cmd({ type: 'move', ids, x, y }); this.rend.ping(x, y, '#6dff8a'); if (us.some(u => u.def.dmg)) Snd.ack(this.sim.players[this.me].faction, 'move'); }
+      else if (us.every(u => u.def.nav && u.cargo && u.cargo.length) && this.sim.terrain[(y | 0) * this.sim.W + (x | 0)] !== 1) {      // loaded Landing Craft sent to land: put everyone ashore
+        this.order({ type: 'drop', ids, x, y }, q); this.rend.ping(x, y, '#7fd0ff');
+      }
+      else { this.order({ type: 'move', ids, x, y }, q); if (this.overseas(us, x, y)) this.say('They cannot walk there: use Landing Craft or a transport'); this.rend.ping(x, y, '#6dff8a'); if (us.some(u => u.def.dmg)) Snd.ack(this.sim.players[this.me].faction, 'move'); }
       Snd.play('click');
     } else if (one && one.owner === this.me && one.kind === 'building') this.setRally(one, x, y);
   };
@@ -324,6 +393,7 @@
   };
 
   // ----- mouse -----
+  const s0 = () => game.sim.players[game.me];
   cv.addEventListener('mousedown', e => {
     if (!game.running || game.over) return;
     const m = game.mouse; m.x = e.clientX; m.y = e.clientY;
@@ -332,16 +402,18 @@
     if (game.watching()) { if (e.button === 0) { m.down = true; m.sx = m.x; m.sy = m.y; } return; }
     if (e.button === 0) {
       if (game.mode === 'strike') game.launch(w.x, w.y);
+      else if (game.mode && game.mode.power) game.usePower(w.x, w.y);
+      else if (game.mode && game.mode.place && s0().defs.buildings[game.mode.place].wall) game.line = { tx: Math.floor(w.x), ty: Math.floor(w.y) };      // laid when the button is released
       else if (game.mode && game.mode.place) {
         const gh = game.ghost();
         game.cmd({ type: 'build', btype: gh.type, tx: gh.tx, ty: gh.ty, ids: game.ownUnits().filter(u => u.type === 'worker').map(u => u.id) });
         if (!gh.ok) game.say(game.sim.canPlace(game.me, gh.type, gh.tx, gh.ty), true);
         else if (!e.shiftKey) game.mode = null;
       } else if (game.mode === 'amove') {
-        game.cmd({ type: 'amove', ids: game.ownUnits().map(u => u.id), x: w.x, y: w.y });
-        game.rend.ping(w.x, w.y, '#ff9a4a'); game.mode = null; Snd.play('click'); Snd.ack(game.sim.players[game.me].faction, 'attack');
+        game.order({ type: 'amove', ids: game.ownUnits().map(u => u.id), x: w.x, y: w.y }, e.shiftKey);
+        game.rend.ping(w.x, w.y, '#ff9a4a'); if (!e.shiftKey) game.mode = null; Snd.play('click'); Snd.ack(game.sim.players[game.me].faction, 'attack');
       } else if (game.mode === 'drop') {
-        game.cmd({ type: 'drop', ids: game.ownUnits().map(u => u.id), x: w.x, y: w.y });
+        game.order({ type: 'drop', ids: game.ownUnits().map(u => u.id), x: w.x, y: w.y }, e.shiftKey);
         game.rend.ping(w.x, w.y, '#7fd0ff'); game.mode = null; Snd.play('click'); Snd.ack(game.sim.players[game.me].faction, 'move');
       } else if (game.mode === 'rally') {
         const b = game.single(); if (b) game.setRally(b, w.x, w.y);
@@ -352,7 +424,7 @@
         else game.say(t && t.kind === 'building' && t.owner === game.me ? 'That building is not damaged' : 'Click one of your damaged buildings', true);
       } else { m.down = true; m.sx = m.x; m.sy = m.y; }
     } else if (e.button === 2) {
-      if (game.mode) game.mode = null; else game.smartOrder(w.x, w.y);
+      if (game.mode) { game.mode = null; game.line = null; } else game.smartOrder(w.x, w.y, e.shiftKey);
     }
   });
   window.addEventListener('mousemove', e => {
@@ -365,6 +437,15 @@
   window.addEventListener('mouseup', e => {
     game.mmDrag = false;
     const m = game.mouse;
+    if (e.button === 0 && game.line) {
+      const tiles = game.running && !game.over ? game.wallLine() : null, type = game.mode && game.mode.place;
+      game.line = null;
+      if (!tiles) return;
+      if (!tiles.some(q => q.ok)) return game.say(game.sim.canPlace(game.me, type, tiles[0].tx, tiles[0].ty) || 'Not enough cash', true);
+      game.cmd({ type: 'wall', btype: type, tiles: tiles.filter(q => q.ok).map(q => [q.tx, q.ty]), ids: game.ownUnits().filter(u => u.type === 'worker').map(u => u.id) });
+      if (!e.shiftKey) game.mode = null;
+      return;
+    }
     if (e.button !== 0 || !m.down || !game.running) return;
     m.down = false;
     const s = game.sim, c = game.rend.cam;
@@ -408,9 +489,10 @@
     if (e.button === 0) {
       if (e.altKey) { const p = mmPos(e); game.pingMap(p.x, p.y); }
       else if (game.mode === 'strike') { const p = mmPos(e); game.launch(p.x, p.y); }
-      else if (game.mode === 'amove') { const p = mmPos(e); game.cmd({ type: 'amove', ids: game.ownUnits().map(u => u.id), x: p.x, y: p.y }); game.mode = null; }
+      else if (game.mode && game.mode.power) { const p = mmPos(e); game.usePower(p.x, p.y); }
+      else if (game.mode === 'amove') { const p = mmPos(e); game.order({ type: 'amove', ids: game.ownUnits().map(u => u.id), x: p.x, y: p.y }, e.shiftKey); if (!e.shiftKey) game.mode = null; }
       else { game.mmDrag = true; mmMove(e); }
-    } else if (e.button === 2) { const p = mmPos(e); game.smartOrder(p.x, p.y); }
+    } else if (e.button === 2) { const p = mmPos(e); game.smartOrder(p.x, p.y, e.shiftKey); }
   });
 
   // ----- command card + tooltip -----
@@ -419,12 +501,12 @@
     const b = e.target.closest('button');
     if (b && e.button === 0) game.act(b.dataset.act, e.shiftKey);
   });
-  cardEl.addEventListener('mouseover', e => {
-    const b = e.target.closest('button');
+  for (const el of [cardEl, pw]) el.addEventListener('mouseover', e => {
+    const b = e.target.closest('[data-tip]');
     if (!b) return;
     tip.textContent = b.dataset.tip; tip.classList.remove('hidden');
   });
-  cardEl.addEventListener('mouseleave', () => tip.classList.add('hidden'));
+  for (const el of [cardEl, pw]) el.addEventListener('mouseleave', () => tip.classList.add('hidden'));
 
   // ----- keyboard -----
   const typing = e => e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA');
@@ -456,7 +538,10 @@
     if (k === 'p') return game.net || game.replay ? game.openMenu() : game.togglePause();
     if (k === 'F10') { e.preventDefault(); return game.openMenu(); }
     if (k === 'Enter') { e.preventDefault(); return game.chatOpen(); }
-    if (k === 'Escape') { if (game.mode) game.mode = null; else if (game.sel.length) game.sel = []; else game.openMenu(); return; }
+    if (e.shiftKey && /^Digit[1-9]$/.test(e.code) && !e.ctrlKey && !e.metaKey && !e.altKey) { const key = R.POWER_ORDER[+e.code[5] - 1]; if (key) game.power(key); return; }
+    if (k === '.' && !game.watching()) return game.nextIdle();
+    if (k === '/' && !game.watching()) { e.preventDefault(); return game.selectArmy(); }
+    if (k === 'Escape') { if (game.mode) { game.mode = null; game.line = null; } else if (game.sel.length) game.sel = []; else game.openMenu(); return; }
     if ((k === '-' || k === '=' || k === '+') && !game.net && !game.replay) {
       const i = game.SPEEDS.indexOf(game.speed), j = Math.max(0, Math.min(game.SPEEDS.length - 1, i + (k === '-' ? -1 : 1)));
       game.setSpeed(game.SPEEDS[j]); return game.say('Game speed ' + game.SPEEDS[j] + '×');
@@ -483,7 +568,7 @@
     if (it) game.act(it.act, e.shiftKey);
   });
   window.addEventListener('keyup', e => { if (typing(e)) return; game.keys[e.key.length === 1 ? e.key.toLowerCase() : e.key] = false; });
-  window.addEventListener('blur', () => { game.keys = {}; game.mouse.inside = false; game.mouse.down = false; game.box = null; });
+  window.addEventListener('blur', () => { game.keys = {}; game.mouse.inside = false; game.mouse.down = false; game.box = null; game.line = null; });
   window.addEventListener('resize', () => { if (game.rend) game.rend.resize(); });
 
   // P: a tactical pause. The battle stops but you can still look around, select and give orders;
@@ -510,7 +595,22 @@
     const sec = Math.floor(s.tick / TPS);
     $('clock').textContent = game.rend.wx.clockIcon() + ' ' + Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
 
+    const watch = game.watching(), idle = watch ? 0 : game.idleWorkers().length, army = watch ? 0 : game.army().length;
+    const put = (el, t) => { if (el._t !== t) { el.textContent = t; el._t = t; } };
+    put($('b-idle'), `Idle ${idle} (.)`); $('b-idle').classList.toggle('warn', idle > 0); put($('b-army'), `Army ${army} (/)`);
+    $('b-idle').classList.toggle('hidden', watch); $('b-army').classList.toggle('hidden', watch);
+    pw.classList.toggle('hidden', watch || !s.powers);
+    if (!watch && s.powers) {
+      put($('cp'), String(Math.floor(p.cp)));
+      for (const b of pw.querySelectorAll('button')) {
+        const w = R.POWERS[b.dataset.p], cool = Math.ceil(((p.cool[b.dataset.p] || 0) - s.tick) / TPS);
+        put(b.lastChild, cool > 0 ? `${cool}s` : `${w.cost} pts`);
+        b.classList.toggle('ready', cool <= 0 && p.cp >= w.cost); b.classList.toggle('on', !!game.mode && game.mode.power === b.dataset.p);
+      }
+    }
+
     const items = game.card();
+    cardEl.classList.toggle('tight', items.length > 14);
     const key = items.map(i => i.act + i.name + i.cost + (i.lock ? 'L' : '') + (i.poor ? 'P' : '') + (i.on ? 'O' : '')).join('|');
     if (key !== game.cardKey) {
       game.cardKey = key;
@@ -524,6 +624,7 @@
     const hp = e => `<div class="hp"><div style="width:${Math.max(0, 100 * e.hp / e.maxHp)}%"></div></div><small>${Math.ceil(e.hp)} / ${e.maxHp} HP</small>`;
     if (one) {
       if (one.kind === 'ore') h = `<h3>Ore Deposit</h3><p>${one.amount} cash remaining</p><p class="dim">Right-click with Workers selected to mine.</p>`;
+      else if (one.kind === 'crate') h = `<h3>Supply Crate</h3><p>Move any ground unit onto it to open it. ${s.wild && one.gift && !(one.gift.cash === R.POWERS.supply.cash && one.gift.oil === R.POWERS.supply.oil) ? 'It could hold cash, oil, troops or training manuals.' : `Worth $${R.POWERS.supply.cash} and ${R.POWERS.supply.oil} oil.`}</p><p class="dim">First come, first served: enemies can take it too.</p>`;
       else if (one.kind === 'post') {
         const P = R.POST, held = one.holder >= 0;
         h = `<h3${held ? ` style="color:${s.players[one.holder].color}"` : ''}>Outpost${held ? ' — ' + esc(game.pname(one.holder)) : ''}</h3>`;
@@ -545,8 +646,8 @@
           }
           if (one.cargo && !foe) {
             const c = {}; for (const v of one.cargo) c[v.type] = (c[v.type] || 0) + 1;
-            h += `<p>Carrying ${one.cargo.length} / ${d.cap} infantry</p><p class="queue">${Object.entries(c).map(([t, k]) => `<span><img src="${R.icon(p.faction, t, p.color)}" alt="">${esc(p.defs.units[t].name)} ×${k}</span>`).join('')}</p>`;
-            h += `<p class="dim">${one.cargo.length ? 'U, then click: parachute the troops there.' : 'Select infantry and right-click this aircraft to board.'}</p>`;
+            h += `<p>${d.nav ? `Loaded ${s.load(one)} / ${d.cap} (a vehicle takes 3)` : `Carrying ${one.cargo.length} / ${d.cap} infantry`}</p><p class="queue">${Object.entries(c).map(([t, k]) => `<span><img src="${R.icon(p.faction, t, p.color)}" alt="">${esc(p.defs.units[t].name)} ×${k}</span>`).join('')}</p>`;
+            h += `<p class="dim">${d.nav ? (one.cargo.length ? 'Right-click land to put everyone ashore there.' : 'Select troops, vehicles or Workers and right-click this boat to board.') : one.cargo.length ? 'U, then click: parachute the troops there.' : 'Select infantry and right-click this aircraft to board.'}</p>`;
           }
           if (one.type === 'worker' && !foe) {
             const job = s.byId.get(one.order.b);
@@ -587,7 +688,7 @@
     } else if (us.length) {
       const c = {};
       for (const u of us) c[u.type] = (c[u.type] || 0) + 1;
-      h = `<h3>${us.length} units selected</h3><p class="queue">${Object.entries(c).map(([t, k]) => `<span><img src="${R.icon(p.faction, t, p.color)}" alt="">${esc(p.defs.units[t].name)} ×${k}</span>`).join('')}</p><p class="dim">Right-click: move / attack · A: attack-move · Ctrl+1-9: save group</p>`;
+      h = `<h3>${us.length} units selected</h3><p class="queue">${Object.entries(c).map(([t, k]) => `<span><img src="${R.icon(p.faction, t, p.color)}" alt="">${esc(p.defs.units[t].name)} ×${k}</span>`).join('')}</p><p class="dim">Right-click: move / attack · A: attack-move · Shift: queue orders · Ctrl+1-9: save group</p>`;
     } else {
       if (game.watching()) h = `<img class="big" src="${R.emblemIcon(p.faction)}" alt=""><h3 style="color:${p.color}">${esc(game.pname(game.me))}</h3><p class="dim">${game.replay ? 'Replay. Click a unit or building to inspect it.' : 'You have been eliminated. You can keep watching your allies fight.'}</p>`;
       else h = `<img class="big" src="${R.emblemIcon(p.faction)}" alt=""><h3 style="color:${p.color}">${esc(p.name)}</h3><p class="dim">Drag to select units. Right-click to move, attack or mine.<br>${p.ban && Object.keys(p.defs.buildings).every(t => p.ban.includes(t)) ? 'No base this time: keep your squad alive.<br>' : 'Pick a structure on the right, then click the map to build it.<br>H: go to base · '}Space: jump to last alert · P: pause</p>`;
@@ -617,6 +718,22 @@
       else if (ev.type === 'built') {
         if (ev.owner === game.me) { game.say(ev.name + ' complete'); Snd.play('done'); Snd.say('Construction complete.', 'eva'); }
         else if (ev.btype === 'silo') { const foe = s.hostile(game.me, ev.owner); game.say(`${game.pname(ev.owner)} has built a superweapon`, foe); if (foe) { Snd.play('alert'); Snd.say('Warning. Enemy superweapon detected.', 'eva'); } }
+      }
+      else if (ev.type === 'mapevent') {
+        const text = ev.kind === 'storm' ? ev.name : ev.kind === 'ore' ? 'Rich ore vein found' : 'Supply crate landing';
+        game.banner(text, ev.kind === 'storm' ? `Everyone sees less for ${R.EVENTS.storm} seconds` : ev.kind === 'ore' ? '$4000 in the middle of the map. Who gets there first?' : 'Middle of the map. First unit to touch it keeps it', '#7fd0ff');
+        Snd.play('ping');
+        if (ev.x !== undefined) { game.rend.beacon(ev.x, ev.y, '#ffd84a'); game.alert = { x: ev.x, y: ev.y, t: 6 }; }
+      }
+      else if (ev.type === 'crate') {
+        const mine = ev.owner === game.me;
+        if (mine) { game.banner('Crate opened', ev.text, '#ffd84a'); Snd.play('promo'); }
+        else game.say(`${game.pname(ev.owner)} took a supply crate`, s.hostile(game.me, ev.owner));
+      }
+      else if (ev.type === 'power') {
+        if (ev.owner === game.me) { game.say(ev.name + (ev.key === 'supply' ? ' on the way: move a unit onto the crate' : ev.key === 'paras' ? ' away' : ' done')); Snd.play('done'); }
+        else if (ev.key === 'paras' && s.hostile(game.me, ev.owner)) game.say('Enemy paratroopers reported!', true);
+        game.rend.onEvent(ev);
       }
       else if (ev.type === 'jump') { /* drawn from unit state */ }
       else if (ev.type === 'trained') { if (ev.owner === game.me) { Snd.play('unit'); Snd.say('Unit ready.', 'eva'); } }
@@ -720,7 +837,9 @@
         aim = { x: w.x, y: w.y, r: k.radius, len: k.line, dx: (w.x - b.x) / dl, dy: (w.y - b.y) / dl };
       }
     }
-    r.draw(halted || game.over ? 1 : Math.min(1, game.acc * TPS), { sel: new Set(game.sel), box: game.box, ghost: game.ghost(), alert: game.alert, aim }, dt);
+    let power = null;
+    if (game.mode && game.mode.power) { const w = game.world(), d = R.POWERS[game.mode.power]; power = { x: w.x, y: w.y, r: d.r, ok: !s.canPower(game.me, game.mode.power, w.x, w.y) }; }
+    r.draw(halted || game.over ? 1 : Math.min(1, game.acc * TPS), { sel: new Set(game.sel), box: game.box, ghost: game.ghost(), alert: game.alert, aim, power, line: game.wallLine() }, dt);
     if (++game.hudTick % 6 === 0) { hud(); if (R.Coach) R.Coach.tick(game); }
   }
 })();

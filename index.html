@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Risk Taking Strategy</title>
 <!-- ?v= on every file: change it on each release so browsers fetch the new version instead of a cached one -->
-<link rel="stylesheet" href="css/style.css?v=20261226a">
+<link rel="stylesheet" href="css/style.css?v=20261227a">
 </head>
 <body>
 <canvas id="game"></canvas>
@@ -14,6 +14,8 @@
   <span class="res cash" title="Cash — mined from ore by Workers">Cash <b id="r-cash">0</b></span>
   <span class="res oil" title="Oil — pumped by Derricks on oil seeps">Oil <b id="r-oil">0</b></span>
   <span class="res food" title="Food — used / available. Build Farms for more.">Food <b id="r-food">0 / 0</b></span>
+  <button id="b-idle" class="tb" title="Select the next idle Worker ( . )">Idle 0</button>
+  <button id="b-army" class="tb" title="Select your whole army ( / ). Twice: go to it.">Army 0</button>
   <span class="spacer"></span>
   <span id="rp" class="hidden"><button data-s="1" class="on">1×</button><button data-s="2">2×</button><button data-s="4">4×</button><button data-s="8">8×</button><button id="rp-view">Viewing</button></span>
   <span id="spd" class="hidden" title="Game speed (- and + keys)"><button data-v="0.5">Slow</button><button data-v="1" class="on">Normal</button><button data-v="1.5">Fast</button><button data-v="2">Faster</button></span>
@@ -24,6 +26,7 @@
 <div id="msg"></div>
 <div id="banner" class="hidden"></div>
 <div id="pausebar" class="hidden"><b>Paused</b> You can still look around, select units and give orders. They carry them out when you press <kbd>P</kbd> again.</div>
+<div id="powers" class="ingame hidden"></div>
 <div id="obj" class="ingame hidden"></div>
 <div id="radio" class="ingame hidden"></div>
 <div id="hint" class="ingame hidden"><b>Tip</b><p></p><div><button data-a="ok">Got it</button><button data-a="off">Turn off tips</button></div></div>
@@ -43,12 +46,15 @@
   <div class="panel wide">
     <h1>Risk Taking Strategy</h1>
     <p class="lead">Mine ore, pump oil, feed your army — then take the map.</p>
+    <div id="quick"><button id="quick-go">Quick Play</button><span id="quick-note" class="dim"></span></div>
     <div id="modes" class="tabs"><button data-m="st">Campaign</button><button data-m="sp">vs Computer</button><button data-m="sv">Survival</button><button data-m="ch">Challenges</button><button data-m="mp">Multiplayer</button><button data-m="rp">Replays</button></div>
     <div id="setup">
     <h2>Choose your faction</h2>
     <div id="factions"></div>
+    <div id="fdetail"></div>
     <h2>Battlefield</h2>
     <div id="themes" class="seg"></div>
+    <p id="theme-note" class="dim"></p>
     </div>
     <div id="pane-st" class="hidden">
       <h2>Operation Bitter Roast</h2>
@@ -77,6 +83,7 @@
       <div class="opt"><span class="dim">Ceasefire</span><div id="peaces" class="seg" title="The computer will not attack until the ceasefire ends. You can still attack it.">
         <button data-p="0">None</button><button data-p="5">5 min</button><button data-p="10">10 min</button><button data-p="20">20 min</button>
       </div></div>
+      <div class="opt"><span class="dim">Map events</span><div id="mapevents" class="seg" title="Supply crates, ore veins and storms, every few minutes in the middle of the map"><button data-v="1">On</button><button data-v="0">Off</button></div></div>
       <p id="style-note" class="dim"></p>
       <p id="best" class="dim"></p>
       <button id="start" class="primary">Deploy</button>
@@ -118,6 +125,7 @@
     <h2>Settings</h2>
     <div class="settings seg"><button data-opt="music">Music</button><button data-opt="sfx">Sound effects</button><button data-opt="voices">Voices</button><button data-opt="fx">Visual effects</button><button data-opt="weather">Weather &amp; night</button><button data-opt="hints">Tips</button></div>
     <p class="settings-note dim"></p>
+    <details class="controls"><summary>Controls</summary>
     <div class="help">
       <div><b>Select</b> click or drag · double-click selects a unit type</div>
       <div><b>Order</b> right-click to move, attack or mine</div>
@@ -135,7 +143,14 @@
       <div><b>Superweapon</b> build it, wait for the charge, L then click</div>
       <div><b>Chat</b> Enter (multiplayer) · Tab switches allies / all</div>
       <div><b>Map ping</b> Alt+click the map or minimap</div>
+      <div><b>Queue orders</b> hold Shift while giving orders to line them up</div>
+      <div><b>Idle Worker</b> . (period) selects the next one</div>
+      <div><b>Whole army</b> / selects every armed unit · twice to go there</div>
+      <div><b>Powers</b> Shift+1–4, then click · paid for with command points</div>
+      <div><b>Walls</b> C for a Wall, O for a Gate · click and drag a line</div>
+      <div><b>Ships</b> right-click a Landing Craft to board · right-click land to go ashore</div>
     </div>
+    </details>
   </div>
 </div>
 
@@ -173,21 +188,21 @@
   </div>
 </div>
 
-<script src="js/data.js?v=20261226a"></script>
-<script src="js/voice-lines.js?v=20261226a"></script>
-<script src="js/sim.js?v=20261226a"></script>
-<script src="js/ai.js?v=20261226a"></script>
-<script src="js/missions.js?v=20261226a"></script>
-<script src="js/net.js?v=20261226a"></script>
-<script src="js/sound.js?v=20261226a"></script>
-<script src="js/music.js?v=20261226a"></script>
-<script src="js/particles.js?v=20261226a"></script>
-<script src="js/weather.js?v=20261226a"></script>
-<script src="js/render.js?v=20261226a"></script>
-<script src="js/icons.js?v=20261226a"></script>
-<script src="js/story.js?v=20261226a"></script>
-<script src="js/game.js?v=20261226a"></script>
-<script src="js/coach.js?v=20261226a"></script>
-<script src="js/main.js?v=20261226a"></script>
+<script src="js/data.js?v=20261227a"></script>
+<script src="js/voice-lines.js?v=20261227a"></script>
+<script src="js/sim.js?v=20261227a"></script>
+<script src="js/ai.js?v=20261227a"></script>
+<script src="js/missions.js?v=20261227a"></script>
+<script src="js/net.js?v=20261227a"></script>
+<script src="js/sound.js?v=20261227a"></script>
+<script src="js/music.js?v=20261227a"></script>
+<script src="js/particles.js?v=20261227a"></script>
+<script src="js/weather.js?v=20261227a"></script>
+<script src="js/render.js?v=20261227a"></script>
+<script src="js/icons.js?v=20261227a"></script>
+<script src="js/story.js?v=20261227a"></script>
+<script src="js/game.js?v=20261227a"></script>
+<script src="js/coach.js?v=20261227a"></script>
+<script src="js/main.js?v=20261227a"></script>
 </body>
 </html>
