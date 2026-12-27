@@ -84,6 +84,7 @@
       const ss = window.speechSynthesis;
       if (!this.voices || this.muted || !ss || !text) return false;
       const now = performance.now(), busy = ss.speaking || ss.pending;
+      if (busy && this.lastKind === 'radio' && kind !== 'radio') return false;   // nobody talks over the story
       if (kind === 'ack') { if (busy || now - this.lastVoice < 1400) return false; }
       else if (kind === 'quip') {
         if (busy && this.lastKind === 'quip') return false;

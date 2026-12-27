@@ -40,6 +40,7 @@
       this.tick = 0; this.nextId = 1;
       this.ents = []; this.byId = new Map(); this.proj = []; this.strikes = []; this.posts = [];
       this.events = []; this.cmdQ = [];
+      this.script = null; this.outcome = null;   // campaign and survival (missions.js): runs every tick; outcome ends the match
       this.winner = -1; this.dirty = true; this.anyDead = false; this.fogV = 0;
       this.terrain = new Uint8Array(N);   // 0 grass, 1 water, 2 trees, 3 rock
       this.block = new Uint8Array(N);     // 1 = impassable (terrain, buildings, ore)
@@ -572,6 +573,7 @@
           this.events.push({ type: 'strike', owner: c.player, x, y, dx, dy, radius: R.strikeReach(k), line: k.line || 0, n: k.n, gap: k.gap, name: k.name, look: k.look });
           break;
         }
+        case 'perk': if (this.script) this.script.command(this, c); break;
         case 'surrender': this.eliminate(p); break;
       }
     }
@@ -1175,10 +1177,11 @@
     }
 
     step() {
-      if (this.winner >= 0) return;
+      if (this.winner >= 0 || this.outcome) return;
       const q = this.cmdQ; this.cmdQ = [];
       for (const c of q) this.exec(c);
       this.tick++;
+      if (this.script) this.script.tick(this);
       const units = [];
       for (let i = 0, n = this.ents.length; i < n; i++) {
         const e = this.ents[i];
@@ -1199,7 +1202,7 @@
         this.cmdOut = false;
         const teams = new Set();
         for (const p of this.players) {
-          if (p.alive && p.nb === 0) this.eliminate(p);
+          if (p.alive && p.nb === 0 && !p.keep) this.eliminate(p);
           if (p.alive) teams.add(p.team);
         }
         if (teams.size <= 1 && this.players.length > 1) this.winner = teams.size ? teams.values().next().value : this.players[0].team;

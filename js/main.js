@@ -3,7 +3,7 @@
   'use strict';
   const R = window.RTS, game = R.game;
   const $ = id => document.getElementById(id);
-  let faction = 'liberty', difficulty = 'normal', theme = 'random', mode = 'sp', match = 'duel', style = 'random', peace = 0;
+  let faction = 'liberty', difficulty = 'normal', theme = 'random', mode = 'sp', match = 'duel', style = 'random', peace = 0, level = 'normal';
   let net = null, room = null;
   let session = null;      // { code, key }: lets this browser rejoin a running multiplayer match
   let last = { kind: 'sp' };   // how the current match was started: 'sp' | 'net' | 'replay'
@@ -58,6 +58,7 @@
   if (PAR[saved0.difficulty]) difficulty = saved0.difficulty;
   if (saved0.style === 'random' || R.AI_STYLES[saved0.style]) style = saved0.style;
   if ([0, 5, 10, 20].includes(saved0.peace)) peace = saved0.peace;
+  if (saved0.level === 'story') level = 'story';
   $('mp-name').value = store.get('rts-name') || '';
   const myName = () => { const n = $('mp-name').value.trim(); store.set('rts-name', n); return n; };
 
@@ -69,12 +70,16 @@
     for (const b of $('modes').children) b.classList.toggle('on', b.dataset.m === mode);
     for (const b of $('styles').children) b.classList.toggle('on', b.dataset.s === style);
     for (const b of $('peaces').children) b.classList.toggle('on', +b.dataset.p === peace);
-    for (const m of ['sp', 'ch', 'mp', 'rp']) $('pane-' + m).classList.toggle('hidden', mode !== m);
-    store.set('rts-setup', JSON.stringify({ difficulty, style, peace }));
+    $('setup').classList.toggle('hidden', mode === 'st' || mode === 'rp');
+    for (const b of document.querySelectorAll('.levels button')) b.classList.toggle('on', b.dataset.l === level);
+    for (const m of ['st', 'sp', 'sv', 'ch', 'mp', 'rp']) $('pane-' + m).classList.toggle('hidden', mode !== m);
+    store.set('rts-setup', JSON.stringify({ difficulty, style, peace, level }));
     const best = store.get('rts-best-' + difficulty);
     $('best').textContent = match !== 'duel' ? 'Grades are recorded for duels.' : best ? `Best grade on ${difficulty}: ${best}` : `No victory on ${difficulty} yet`;
     $('style-note').textContent = style === 'random' ? 'Each computer picks its own style. You find out which at the end.' : `The computer is a ${R.AI_STYLES[style].name}: it ${R.AI_STYLES[style].desc.replace(/\.$/, '')}.`;
     $('bootcamp').classList.toggle('done', R.Medals.earned().has('graduate'));
+    if (mode === 'st') missionList();
+    if (mode === 'sv') { const b = +store.get('rts-survival') || 0; $('sv-best').textContent = b ? `Your best: ${b} wave${b === 1 ? '' : 's'} beaten` : 'No waves beaten yet'; }
     if (mode === 'ch') challengeList();
     if (mode === 'rp') replayList();
     // multiplayer lobby
@@ -126,6 +131,22 @@
   $('peaces').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { peace = +b.dataset.p; refresh(); } });
   $('bc-start').addEventListener('click', () => begin({ scenario: 'bootcamp' }));
 
+  // ----- campaign and survival -----
+  const campDone = () => Math.min(R.MISSIONS.length, +store.get('rts-campaign') || 0);     // missions finished, in order
+  function missionList() {
+    const done = campDone();
+    $('st-list').innerHTML = R.MISSIONS.map((m, i) => `<div class="chal${i < done ? ' done' : i > done ? ' locked' : ''}"><div><b>${i + 1}. ${esc(m.name)}${i < done ? ' <em>✓ complete</em>' : ''}</b><small>${i > done ? 'Finish the mission before this one to unlock it.' : esc(m.blurb)}</small></div>` +
+      `<button data-m="${i}"${i > done ? ' disabled' : ''}>${i < done ? 'Play again' : i > done ? 'Locked' : done ? 'Continue' : 'Start'}</button></div>`).join('');
+  }
+  function brief(i) {
+    game.stop(); R.Snd.init(); show('brief');
+    R.Story.brief(R.MISSIONS[i], i + 1, () => begin({ scenario: R.MISSIONS[i].id }), () => { mode = 'st'; show('menu'); refresh(); });
+  }
+  $('cast').innerHTML = Object.keys(R.CAST).map(k => `<div><div class="face">${R.face(k)}</div><b>${esc(R.CAST[k].name)}</b><small>${esc(R.CAST[k].role)}</small></div>`).join('');
+  $('st-list').addEventListener('click', e => { const b = e.target.closest('button'); if (b && !b.disabled) brief(+b.dataset.m); });
+  $('sv-start').addEventListener('click', () => begin({ scenario: 'survival' }));
+  for (const el of document.querySelectorAll('.levels')) el.addEventListener('click', e => { const b = e.target.closest('button'); if (b) { level = b.dataset.l; refresh(); } });
+
   // ----- challenges and medals -----
   function challengeList() {
     const got = R.Medals.earned();
@@ -141,8 +162,8 @@
   $('ch-list').addEventListener('click', e => { const b = e.target.closest('button'); if (b) begin({ challenge: b.dataset.c }); });
 
   function show(id) {
-    for (const s of ['menu', 'end', 'pause']) $(s).classList.toggle('hidden', s !== id);
-    document.body.classList.toggle('playing', id !== 'menu');
+    for (const s of ['menu', 'end', 'pause', 'brief']) $(s).classList.toggle('hidden', s !== id);
+    document.body.classList.toggle('playing', id !== 'menu' && id !== 'brief');
   }
   // Single player: you against one computer, with a computer ally against two, or against three in a free-for-all.
   // extra.scenario 'bootcamp': a gentle duel. extra.challenge: a duel set up the way that challenge says.
@@ -151,6 +172,8 @@
     const pool = others.slice(k).concat(others.slice(0, k));
     const me = { faction, team: 0, ai: null, name: '' };
     const ch = extra.challenge && R.challengeById(extra.challenge);
+    if (R.missionById(extra.scenario)) return R.missionById(extra.scenario).players(level);
+    if (extra.scenario === 'survival') return [me, { faction: pool[0], team: 1, ai: null, name: 'The Horde' }];
     if (extra.scenario === 'bootcamp') return [me, { faction: pool[0], team: 1, ai: 'recruit', name: '', style: 'balanced', passive: true }];
     if (ch) {
       if (ch.ban) me.ban = ch.ban.slice();
@@ -172,17 +195,17 @@
   function begin(extra) {
     extra = extra || {};
     R.Snd.init(); show(null);
-    const seed = extra.seed || (extra.scenario === 'bootcamp' ? 1207 : (Math.random() * 1e9) | 0), players = spPlayers(seed, extra);
+    const ms = R.missionById(extra.scenario), seed = extra.seed || (ms ? ms.seed : extra.scenario === 'bootcamp' ? 1207 : (Math.random() * 1e9) | 0), players = spPlayers(seed, extra);
     if (extra.demo) players[0].ai = 'hard';        // ?demo=1: the computer plays your side too
     const ch = extra.challenge && R.challengeById(extra.challenge);
     const scenario = extra.scenario || (ch && ch.scenario) || undefined;
     last = { kind: 'sp', difficulty: ch ? ch.opp.ai : extra.scenario ? 'recruit' : difficulty, match: ch || extra.scenario ? 'duel' : match, extra, challenge: ch && ch.id, scenario: extra.scenario };
-    game.start({ seed, theme: extra.scenario === 'bootcamp' ? 'grass' : pickTheme(seed), players, me: 0, ff: extra.ff, scenario, challenge: ch && ch.id });
+    game.start({ seed, theme: ms ? ms.theme : extra.scenario === 'bootcamp' ? 'grass' : pickTheme(seed), players, me: 0, ff: extra.ff, scenario, level: ms || extra.scenario === 'survival' ? level : undefined, challenge: ch && ch.id });
   }
   function watch(rep) {
     R.Snd.init(); show(null);
     last = { kind: 'replay', rep };
-    game.start({ seed: rep.seed, theme: rep.theme, players: rep.players, me: rep.me, replay: rep, scenario: rep.scenario });
+    game.start({ seed: rep.seed, theme: rep.theme, players: rep.players, me: rep.me, replay: rep, scenario: rep.scenario, level: rep.level });
   }
   function stopWait() { clearInterval(waitTimer); waitTimer = null; game.wait(null); }
   function clearSession() { session = null; try { sessionStorage.removeItem('rts-session'); } catch (e) { /* storage unavailable */ } }
@@ -197,7 +220,7 @@
     mode = 'mp'; show('menu'); refresh();
   }
   $('start').addEventListener('click', () => begin());
-  $('again').addEventListener('click', () => last.kind === 'replay' ? watch(last.rep) : last.kind === 'net' ? (room ? toLobby() : toMenu()) : begin(last.extra && { scenario: last.extra.scenario, challenge: last.extra.challenge }));
+  $('again').addEventListener('click', () => nextMission ? brief(nextMission) : last.kind === 'replay' ? watch(last.rep) : last.kind === 'net' ? (room ? toLobby() : toMenu()) : begin(last.extra && { scenario: last.extra.scenario, challenge: last.extra.challenge }));
   $('to-menu').addEventListener('click', () => room && last.kind === 'replay' ? toLobby() : toMenu());
   $('watch').addEventListener('click', () => { if (replay) { game.stop(); watch(replay); } });
   $('save').addEventListener('click', () => { if (replay) download(replay); });
@@ -373,6 +396,7 @@
   });
 
   // ----- end screen -----
+  let nextMission = 0;       // index of the mission the end screen's main button leads to, or 0
   game.onEnd = function (won, note) {
     const sim = game.sim, me = sim.players[game.me], s = me.stats, mp = last.kind === 'net', rp = last.kind === 'replay';
     stopWait();
@@ -382,17 +406,31 @@
     const winners = sim.players.filter(p => p.team === sim.winner).map(p => game.pname(p.id)).join(' and ');
     const ch = !rp && !mp && last.challenge && R.challengeById(last.challenge);
     $('end-title').textContent = rp ? 'Replay over' : ch ? (won ? 'Challenge complete' : 'Challenge failed') : last.scenario === 'bootcamp' && won ? 'Boot Camp complete' : won ? 'Victory' : 'Defeat';
+    const ms = !rp && last.kind === 'sp' ? R.missionById(last.scenario) : null, sv = !rp && last.scenario === 'survival', mi = ms ? R.MISSIONS.indexOf(ms) : -1;
+    const waves = sv && sim.script ? sim.script.st.cleared : 0;
+    if (ms) $('end-title').textContent = won ? (mi === R.MISSIONS.length - 1 ? 'Campaign complete' : 'Mission complete') : 'Mission failed';
+    if (sv) $('end-title').textContent = `${waves} wave${waves === 1 ? '' : 's'} beaten`;
+    if (ms && won && mi + 1 > campDone()) store.set('rts-campaign', mi + 1);
+    nextMission = ms && won && mi + 1 < R.MISSIONS.length ? mi + 1 : 0;
     $('end').className = 'screen hidden ' + (rp ? '' : won ? 'won' : 'lost');
-    $('again').textContent = rp ? 'Watch again' : mp ? (room ? 'Back to lobby' : 'Main menu') : 'Play again';
+    $('again').textContent = rp ? 'Watch again' : mp ? (room ? 'Back to lobby' : 'Main menu') : nextMission ? 'Next mission' : ms && !won ? 'Try again' : 'Play again';
     $('to-menu').textContent = rp && room ? 'Back to lobby' : mp && room ? 'Leave the game' : 'Main menu';
     $('to-menu').classList.toggle('hidden', mp && !room);
     $('watch').classList.toggle('hidden', rp || !replay);
     $('save').classList.toggle('hidden', !(rp ? last.rep : replay));
     if (rp) replay = last.rep;
-    if (!rp) R.Snd.say(won ? 'Mission accomplished.' : 'Mission failed.', 'eva');
+    R.Story.hush();
+    if (!rp && !sv && !(ms && won)) R.Snd.say(won ? 'Mission accomplished.' : 'Mission failed.', 'eva');
     R.Music.stop(rp ? undefined : won);
     const diff = mp ? 'normal' : last.difficulty || 'normal', g = R.grade(sim, game.me, diff);
     let h = note ? `<p class="sub">${esc(note)}</p>` : '';
+    if (ms && won) h += `<div class="debrief">${R.Story.talk(ms.debrief)}</div>`;
+    if (ms && !won && level !== 'story') h += '<p class="sub">Want to see how it ends? Switch to Story difficulty on the Campaign tab for fewer enemies.</p>';
+    if (sv) {
+      const best = +store.get('rts-survival') || 0;
+      if (waves > best) store.set('rts-survival', waves);
+      h += `<p class="sub">${waves > best ? '<b class="newbest">New best!</b>' : 'Your best: ' + best}</p>`;
+    }
     if (ch && won) {
       const t = fmt(sim.tick / R.TPS), prev = store.get('rts-ch-' + ch.id);
       // best time: quickest, except for survival, where only finishing counts
@@ -401,7 +439,7 @@
     }
     if (last.scenario === 'bootcamp' && won) h += '<p class="sub">You know the basics. Try a Recruit or Easy battle next, or one of the Challenges.</p>';
     if (rp) h += `<p class="sub">${sim.winner >= 0 ? esc(winners) + ' won' : 'The recording ends here'} after ${fmt(sim.tick / R.TPS)}.</p>`;
-    else if (won) {
+    else if (won && !ms) {
       const order = 'DCBAS', duel = !mp && last.match === 'duel' && !last.challenge && !last.scenario;
       let isBest = false;
       if (duel) {
@@ -416,11 +454,11 @@
       h += `<div class="row"><b>Combat</b><small>Destroyed $${s.killValue} of enemy assets, lost $${s.lostValue}</small></div>`;
       h += `<div class="row"><b>Army</b><small>Trained ${s.built} units, lost ${s.unitsLost}; killed ${s.unitsKilled} units and ${s.bldKilled} buildings</small></div>`;
     }
-    if (sim.players.length > 2 || rp) h += sim.players.map(p =>
+    if ((sim.players.length > 2 && !ms) || rp) h += sim.players.map(p =>
       `<div class="row"><b style="color:${p.color}">${esc(game.pname(p.id))}</b><small>Team ${p.team + 1}${p.team === sim.winner ? ' · winner' : ''} — destroyed $${p.stats.killValue}, lost $${p.stats.lostValue}, trained ${p.stats.built} units</small></div>`).join('');
     // which way each computer player chose to fight this match
-    if (game.bots.length) h += `<p class="sub">${game.bots.map(b => { const st = R.AI_STYLES[b.style]; return `<b style="color:${sim.players[b.pid].color}">${esc(game.pname(b.pid))}</b> played as a <b>${st.name}</b>: ${esc(st.desc)}`; }).join('<br>')}</p>`;
-    const medals = R.Medals.afterMatch({ won, replay: rp, kind: last.kind, sim, me: game.me, difficulty: diff, match: last.match, scenario: last.scenario, challenge: ch && ch.id, grade: won && !rp ? g : null });
+    if (game.bots.length && !ms) h += `<p class="sub">${game.bots.map(b => { const st = R.AI_STYLES[b.style]; return `<b style="color:${sim.players[b.pid].color}">${esc(game.pname(b.pid))}</b> played as a <b>${st.name}</b>: ${esc(st.desc)}`; }).join('<br>')}</p>`;
+    const medals = R.Medals.afterMatch({ won, replay: rp, kind: last.kind, sim, me: game.me, difficulty: diff, match: last.match, scenario: last.scenario, challenge: ch && ch.id, waves, grade: won && !rp ? g : null });
     if (medals.length) h = `<div class="newmedals">${medals.map(m => `<div class="medal got"><i>★</i><b>${esc(m.name)}</b><small>${esc(m.desc)}</small></div>`).join('')}</div>` + h;
     $('end-body').innerHTML = h;
     setTimeout(() => {

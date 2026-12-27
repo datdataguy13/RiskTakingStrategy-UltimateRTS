@@ -10,7 +10,7 @@
   // Only + - * / here: unlike Math.cos, those give identical results in every browser, which lockstep multiplayer needs.
   R.DAY_SECS = 720;
   R.NIGHT_SIGHT = { unit: 0.35, building: 0.15 };     // sight lost at full night
-  R.REPLAY_V = 5;                                       // bump when a change makes older replays play back differently
+  R.REPLAY_V = 6;                                       // bump when a change makes older replays play back differently
   const ss = (a, b, x) => { const t = x <= a ? 0 : x >= b ? 1 : (x - a) / (b - a); return t * t * (3 - 2 * t); };
   // phase 0..1 through the day (0.5 is midnight); night 0..1; warm 0..1 is the orange of sunset and sunrise
   R.daylight = function (tick) {

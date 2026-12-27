@@ -21,9 +21,9 @@
   //    scenario: a training mission or challenge (coach.js), which can change the starting position.
   game.start = function (o) {
     this.opts = o; this.net = o.net || null; this.me = o.me || 0;
-    const sim = this.sim = new R.Sim({ seed: o.seed, theme: o.theme, players: o.players.map(p => ({ faction: p.faction, team: p.team, ai: !!p.ai, name: p.name, ban: p.ban })) });
+    const sim = this.sim = new R.Sim({ seed: o.seed, theme: o.theme, size: (R.missionById(o.scenario) || {}).size, players: o.players.map(p => ({ faction: p.faction, team: p.team, ai: !!p.ai, name: p.name, ban: p.ban })) });
     const sc = R.SCENARIOS && R.SCENARIOS[o.scenario];
-    if (sc && sc.setup) { sc.setup(sim, this.me); sim.recalc(); sim.updateFog(); }
+    if (sc && sc.setup) { sc.setup(sim, this.me, o); sim.recalc(); sim.updateFog(); }
     // computer players think on this machine. In multiplayer every client runs the same ones and reaches the same decisions.
     this.bots = o.players.map((p, i) => p.ai ? new R.AI(sim, i, p.ai, p.style, { peace: p.peace, passive: p.passive }) : null).filter(Boolean);
     this.replay = o.replay ? { log: o.replay.log, i: 0, speed: 1, end: o.replay.ticks } : null;
@@ -48,7 +48,7 @@
     $('chat-log').innerHTML = ''; this.chatClose(); this.wait(null);
     if (this.replay) this.view(this.me);
     const mine = sim.players[this.me], foes = sim.players.filter(p => p.team !== mine.team), allies = sim.players.filter(p => p.team === mine.team && p !== mine);
-    this.say(this.replay ? 'Replay — use the controls at the top to change speed or switch sides.'
+    if (!sim.script || this.replay) this.say(this.replay ? 'Replay — use the controls at the top to change speed or switch sides.'
       : `${mine.name}${allies.length ? ' with ' + allies.map(p => p.name).join(', ') : ''} vs ${foes.map(p => p.name).join(', ')} — destroy every enemy building.`);
     Snd.say('Command link established.', 'eva');
     R.Music.start(sim.players[this.me].faction);
@@ -83,7 +83,7 @@
     s.step();
   }
   // The connection belongs to the lobby (main.js), which keeps it for a rematch: stopping only lets go of it.
-  game.stop = function () { this.running = false; R.Music.stop(); if (this.rend) this.rend.dispose(); if (this.net) { this.net.pre = null; this.net.onCmd = null; this.net = null; } };
+  game.stop = function () { this.running = false; R.Story.hush(); R.Music.stop(); if (this.rend) this.rend.dispose(); if (this.net) { this.net.pre = null; this.net.onCmd = null; this.net = null; } };
   // Everything needed to play this match back: same seed, same players, same commands on the same ticks.
   game.replayData = function () {
     const o = this.opts;
@@ -92,7 +92,7 @@
       for (const k of ['style', 'peace', 'passive', 'ban']) if (p[k]) r[k] = p[k];
       return r;
     };
-    return { v: R.REPLAY_V, date: Date.now(), seed: o.seed, theme: this.sim.theme, players: o.players.map(keep), scenario: o.scenario || undefined,
+    return { v: R.REPLAY_V, date: Date.now(), seed: o.seed, theme: this.sim.theme, players: o.players.map(keep), scenario: o.scenario || undefined, level: o.level || undefined,
       me: this.me, ticks: this.sim.tick, winner: this.sim.winner, log: this.log };
   };
   // ----- troop chatter (voice-lines.js) -----
@@ -236,6 +236,7 @@
       items.push({ act: 'cancel', name: 'Cancel', key: 'x', cost: 'last in queue', lock: !one.queue.length, tip: 'Cancel the last queued unit for a full refund.' });
     } else {
       for (const [t, d] of Object.entries(p.defs.buildings)) {
+        if (p.ban && p.ban.includes(t)) continue;
         const need = d.req && !s.has(this.me, d.req);
         items.push({ act: 'build:' + t, icon: R.icon(p.faction, t, p.color), name: d.name, key: d.key, cost: costOf(d), lock: need, poor: p.cash < d.cash || p.oil < d.oil, on: this.mode && this.mode.place === t,
           tip: `${d.desc}${need ? `\nRequires ${p.defs.buildings[d.req].name}` : ''}` });
@@ -589,7 +590,7 @@
       h = `<h3>${us.length} units selected</h3><p class="queue">${Object.entries(c).map(([t, k]) => `<span><img src="${R.icon(p.faction, t, p.color)}" alt="">${esc(p.defs.units[t].name)} ×${k}</span>`).join('')}</p><p class="dim">Right-click: move / attack · A: attack-move · Ctrl+1-9: save group</p>`;
     } else {
       if (game.watching()) h = `<img class="big" src="${R.emblemIcon(p.faction)}" alt=""><h3 style="color:${p.color}">${esc(game.pname(game.me))}</h3><p class="dim">${game.replay ? 'Replay. Click a unit or building to inspect it.' : 'You have been eliminated. You can keep watching your allies fight.'}</p>`;
-      else h = `<img class="big" src="${R.emblemIcon(p.faction)}" alt=""><h3 style="color:${p.color}">${esc(p.name)}</h3><p class="dim">Drag to select units. Right-click to move, attack or mine.<br>Pick a structure on the right, then click the map to build it.<br>H: go to base · Space: jump to last alert · P: pause</p>`;
+      else h = `<img class="big" src="${R.emblemIcon(p.faction)}" alt=""><h3 style="color:${p.color}">${esc(p.name)}</h3><p class="dim">Drag to select units. Right-click to move, attack or mine.<br>${p.ban && Object.keys(p.defs.buildings).every(t => p.ban.includes(t)) ? 'No base this time: keep your squad alive.<br>' : 'Pick a structure on the right, then click the map to build it.<br>H: go to base · '}Space: jump to last alert · P: pause</p>`;
     }
     if (info._h !== h) { info.innerHTML = h; info._h = h; }
   }

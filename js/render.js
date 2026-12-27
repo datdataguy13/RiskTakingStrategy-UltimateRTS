@@ -795,6 +795,13 @@
         g.strokeStyle = '#0e1013'; g.lineWidth = 3.5; g.beginPath(); g.moveTo(x - 4, y); g.lineTo(x, y - 4); g.lineTo(x + 4, y); g.stroke();
         g.strokeStyle = '#f7d038'; g.lineWidth = 1.8; g.stroke();
       }
+      for (const e of units.concat(blds)) if (e.def.hero && (e.kind === 'unit' || e.built)) {   // one of a kind: its name floats above it
+        const many = e.def.hp < 200 && !sel.has(e.id);       // a crowd of small ones is only named when selected
+        if (many || !(e.owner === this.me || (e.kind === 'unit' ? vis(e.x, e.y) : exp(e.x, e.y)))) continue;
+        const x = e.kind === 'unit' ? e._x : e.x * T, y = e.kind === 'unit' ? e._y - e.def.r * T - 15 : e.ty * T - 13;
+        g.font = '700 12px sans-serif'; g.textAlign = 'center'; g.strokeStyle = '#0e1013'; g.lineWidth = 3; g.fillStyle = s.hostile(this.me, e.owner) ? '#ffb4ae' : '#ffe9a8';
+        g.strokeText(e.def.name, x, y); g.fillText(e.def.name, x, y);
+      }
       for (const u of units) if (u.rank) {        // veterancy: one silver chevron for Veteran, two gold for Elite
         const x = u._x + u.def.r * T + 2, y0 = u._y - u.def.r * T + 2;
         for (let i = 0; i < u.rank; i++) {

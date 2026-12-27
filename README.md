@@ -11,6 +11,8 @@ No install and no build step. It is plain HTML, CSS and JavaScript.
 That site is the game against computer players, plus replays. Multiplayer needs the game server, which is hosted separately (see Hosting).
 
 - **New to strategy games?** Press **Start Boot Camp** on the main menu. It walks you through your first battle one step at a time, with an arrow pointing at what to click.
+- **Campaign:** six story missions about stolen coffee, on the Campaign tab (below).
+- **Survival:** endless waves, on the Survival tab (below).
 - **vs Computer:** open `index.html` in Chrome. Choose a duel, a 2 v 2 with a computer ally, or a 4-way free-for-all, then the difficulty, the computer's style and an optional ceasefire.
 - **Challenges:** short battles with a twist, on the Challenges tab (below).
 - **Multiplayer on the same network:** run `node server.js` and open the address it prints in Chrome on each computer. One player hosts and gets a 4-letter code; the others join with it. If port 8080 is taken, use `PORT=8081 node server.js`.
@@ -54,6 +56,16 @@ Run exactly one instance. Rooms live in that process's memory, so two instances 
 - **Recruit difficulty:** the gentlest computer. It builds slowly, attacks with small groups and never before seven and a half minutes.
 - **Ceasefire:** 5, 10 or 20 minutes in which the computer will not attack you (you can still attack it). A countdown shows how long is left.
 - **Tips:** if you get stuck, a tip box suggests what to do next: build a Farm when food runs out, crew an idle derrick, spend a pile of cash, research at an idle Tech Lab. It also warns you when an enemy force is approaching your base. Turn tips off in Settings.
+
+## Campaign: Operation Bitter Roast
+
+Somebody has stolen the world's coffee. Six missions, unlocked in order, with briefings, radio chatter and a cast of five. You always play Liberty Command. **Story** difficulty has fewer enemies than **Normal**; change it whenever you like. A gold arrow points at the next objective, and progress is saved in your browser.
+
+Missions live in `js/missions.js` (dialogue, setup and rules) and `js/story.js` (portraits, briefing screen and radio box).
+
+## Survival
+
+Keep your Command Center standing against waves that keep growing. A red marker shows where the next wave gathers. Every third wave you beat, pick one of three rewards; every fifth wave is a boss. Your best score is saved.
 
 ## Challenges and medals
 
@@ -160,6 +172,7 @@ node test/net-test.js      # two clients and a computer player through the real 
 node test/econ-test.js     # derrick crews, worker specialists, start corners and map widening
 node test/ai-style-test.js # computer styles, outposts, the Mortar Bunker and manned turrets
 node test/casual-test.js   # Recruit, ceasefires, the Boot Camp opponent, challenges, scenarios, medals, no superweapon limit
+node test/story-all.js     # every mission can be won on both difficulties, Survival gets harder and ends, replays match
 ```
 
 ## Roadmap

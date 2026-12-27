@@ -9,6 +9,7 @@ globalThis.document = { getElementById: el };
 require('../js/data.js');
 require('../js/sim.js');
 require('../js/ai.js');
+require('../js/missions.js');
 require('../js/coach.js');
 const R = globalThis.RTS, TPS = R.TPS;
 

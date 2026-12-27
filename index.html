@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Risk Taking Strategy</title>
 <!-- ?v= on every file: change it on each release so browsers fetch the new version instead of a cached one -->
-<link rel="stylesheet" href="css/style.css?v=20261219c">
+<link rel="stylesheet" href="css/style.css?v=20261226a">
 </head>
 <body>
 <canvas id="game"></canvas>
@@ -25,6 +25,7 @@
 <div id="banner" class="hidden"></div>
 <div id="pausebar" class="hidden"><b>Paused</b> You can still look around, select units and give orders. They carry them out when you press <kbd>P</kbd> again.</div>
 <div id="obj" class="ingame hidden"></div>
+<div id="radio" class="ingame hidden"></div>
 <div id="hint" class="ingame hidden"><b>Tip</b><p></p><div><button data-a="ok">Got it</button><button data-a="off">Turn off tips</button></div></div>
 <div id="tip" class="hidden"></div>
 <div id="netwait" class="hidden"></div>
@@ -42,11 +43,28 @@
   <div class="panel wide">
     <h1>Risk Taking Strategy</h1>
     <p class="lead">Mine ore, pump oil, feed your army — then take the map.</p>
+    <div id="modes" class="tabs"><button data-m="st">Campaign</button><button data-m="sp">vs Computer</button><button data-m="sv">Survival</button><button data-m="ch">Challenges</button><button data-m="mp">Multiplayer</button><button data-m="rp">Replays</button></div>
+    <div id="setup">
     <h2>Choose your faction</h2>
     <div id="factions"></div>
     <h2>Battlefield</h2>
     <div id="themes" class="seg"></div>
-    <div id="modes" class="tabs"><button data-m="sp">vs Computer</button><button data-m="ch">Challenges</button><button data-m="mp">Multiplayer</button><button data-m="rp">Replays</button></div>
+    </div>
+    <div id="pane-st" class="hidden">
+      <h2>Operation Bitter Roast</h2>
+      <p class="lead">Somebody has stolen the world's coffee. The Army has not slept since. Six missions.</p>
+      <div id="cast"></div>
+      <div class="opt"><span class="dim">Difficulty</span><div class="seg levels"><button data-l="story">Story</button><button data-l="normal">Normal</button></div></div>
+      <p class="dim">Story has fewer enemies. You can change it between missions.</p>
+      <div id="st-list"></div>
+    </div>
+    <div id="pane-sv" class="hidden">
+      <p class="lead">Endless waves, each bigger than the last. Keep your Command Center standing as long as you can.</p>
+      <p class="dim">Every third wave you beat, pick one of three rewards. Every fifth wave is a boss.</p>
+      <div class="opt"><span class="dim">Difficulty</span><div class="seg levels"><button data-l="story">Story</button><button data-l="normal">Normal</button></div></div>
+      <p id="sv-best" class="dim"></p>
+      <button id="sv-start" class="primary">Bring them on</button>
+    </div>
     <div id="pane-sp">
       <div id="bootcamp"><div><b>New to strategy games?</b><span class="dim">Boot Camp walks you through your first battle, one step at a time. About 10 minutes.</span></div><button id="bc-start">Start Boot Camp</button></div>
       <div id="matches" class="seg">
@@ -121,6 +139,17 @@
   </div>
 </div>
 
+<div id="brief" class="screen hidden">
+  <div class="panel">
+    <h2 id="brief-num"></h2>
+    <h1 id="brief-title"></h1>
+    <div id="brief-body"></div>
+    <button id="brief-next" class="primary">Next</button>
+    <button id="brief-go">Skip to mission</button>
+    <button id="brief-back">Back to menu</button>
+  </div>
+</div>
+
 <div id="pause" class="screen hidden">
   <div class="panel">
     <h1 id="pause-title">Paused</h1>
@@ -144,19 +173,21 @@
   </div>
 </div>
 
-<script src="js/data.js?v=20261219c"></script>
-<script src="js/voice-lines.js?v=20261219c"></script>
-<script src="js/sim.js?v=20261219c"></script>
-<script src="js/ai.js?v=20261219c"></script>
-<script src="js/net.js?v=20261219c"></script>
-<script src="js/sound.js?v=20261219c"></script>
-<script src="js/music.js?v=20261219c"></script>
-<script src="js/particles.js?v=20261219c"></script>
-<script src="js/weather.js?v=20261219c"></script>
-<script src="js/render.js?v=20261219c"></script>
-<script src="js/icons.js?v=20261219c"></script>
-<script src="js/game.js?v=20261219c"></script>
-<script src="js/coach.js?v=20261219c"></script>
-<script src="js/main.js?v=20261219c"></script>
+<script src="js/data.js?v=20261226a"></script>
+<script src="js/voice-lines.js?v=20261226a"></script>
+<script src="js/sim.js?v=20261226a"></script>
+<script src="js/ai.js?v=20261226a"></script>
+<script src="js/missions.js?v=20261226a"></script>
+<script src="js/net.js?v=20261226a"></script>
+<script src="js/sound.js?v=20261226a"></script>
+<script src="js/music.js?v=20261226a"></script>
+<script src="js/particles.js?v=20261226a"></script>
+<script src="js/weather.js?v=20261226a"></script>
+<script src="js/render.js?v=20261226a"></script>
+<script src="js/icons.js?v=20261226a"></script>
+<script src="js/story.js?v=20261226a"></script>
+<script src="js/game.js?v=20261226a"></script>
+<script src="js/coach.js?v=20261226a"></script>
+<script src="js/main.js?v=20261226a"></script>
 </body>
 </html>

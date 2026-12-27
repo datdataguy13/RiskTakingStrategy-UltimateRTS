@@ -27,7 +27,7 @@
     const dx = f.x - a.x, dy = f.y - a.y, l = Math.hypot(dx, dy) || 1;
     return { x: a.x + dx / l * d, y: a.y + dy / l * d, dx: dx / l, dy: dy / l };
   }
-  R.SCENARIOS = {
+  R.SCENARIOS = Object.assign(R.SCENARIOS || {}, {
     bootcamp: { setup(sim, me) { sim.players[me].cash += 400; } },
     hold: {
       setup(sim, me) {
@@ -51,7 +51,7 @@
         p.cash += 1500; p.oil += 600;
       }
     }
-  };
+  });
 
   // ---------- challenges ----------
   // opp: the computer's difficulty, style and ceasefire (seconds). limit: seconds allowed. survive: reaching the limit wins.
@@ -94,6 +94,10 @@
     { id: 'team', name: 'Brothers in Arms', desc: 'Win a 2 v 2 alongside a computer ally' },
     { id: 'ffa', name: 'Last One Standing', desc: 'Win a 4-way free-for-all' },
     { id: 'nuke', name: 'Shock and Awe', desc: 'Destroy 5 buildings with superweapons in one battle' },
+    { id: 'story1', name: 'Breakfast of Champions', desc: 'Finish the first campaign mission' },
+    { id: 'story6', name: 'Brunch Is Served', desc: 'Finish the campaign' },
+    { id: 'wave10', name: 'Still Standing', desc: 'Beat 10 waves in Survival' },
+    { id: 'wave20', name: 'Unreasonably Stubborn', desc: 'Beat 20 waves in Survival' },
     ...R.CHALLENGES.map(c => ({ id: 'ch_' + c.id, name: c.name, desc: `Complete the ${c.name} challenge`, challenge: true }))
   ];
   R.Medals = {
@@ -101,7 +105,11 @@
     award(id) { const s = this.earned(); if (s.has(id)) return false; s.add(id); store.set('rts-medals', JSON.stringify([...s])); return true; },
     // which medals this result earns; returns the ones that are new
     afterMatch(r) {
-      if (!r.won || r.replay) return [];
+      if (r.replay) return [];
+      const give = ids => ids.filter(id => this.award(id)).map(id => R.MEDALS.find(m => m.id === id)).filter(Boolean);
+      if (r.scenario === 'survival') return give((r.waves >= 10 ? ['wave10'] : []).concat(r.waves >= 20 ? ['wave20'] : []));
+      if (R.missionById && R.missionById(r.scenario)) return r.won ? give(r.scenario === 'm1' ? ['story1'] : r.scenario === 'm6' ? ['story6'] : []) : [];
+      if (!r.won) return [];
       const sim = r.sim, me = sim.players[r.me], s = me.stats, ids = ['first', 'f_' + me.faction];
       if (r.scenario === 'bootcamp') ids.push('graduate');
       if (r.challenge) ids.push('ch_' + r.challenge);
@@ -117,7 +125,7 @@
         if (sim.tick < 600 * TPS) ids.push('quick');
       }
       if (s.strikeBld >= 5) ids.push('nuke');
-      return ids.filter(id => this.award(id)).map(id => R.MEDALS.find(m => m.id === id)).filter(Boolean);
+      return give(ids);
     }
   };
 
@@ -180,9 +188,9 @@
       this.tipAt = {}; this.tipN = {}; this.lastTip = -1e9; this.rich = 0; this.warnAt = -1e9;
       this.peaceEnd = 0;
       for (const b of g.bots) if (Number.isFinite(b.peace) && b.peace > 0 && g.sim.hostile(g.me, b.pid)) this.peaceEnd = Math.max(this.peaceEnd, b.peace);
-      this.hideHint();
+      this.hideHint(); R.Story.hush(); this.script = g.sim.script;
       if (g.rend) g.rend.guide = null;
-      $('obj').classList.toggle('hidden', !(this.tut || this.ch || this.peaceEnd));
+      $('obj').classList.toggle('hidden', !(this.tut || this.ch || this.peaceEnd || this.script));
       if (this.tut) this.enter(g, 0);
       this.panel(g);
     },
@@ -207,6 +215,10 @@
         const f = STEPS[this.step].focus && STEPS[this.step].focus(g);
         g.rend.guide = f ? { x: f.x, y: f.y, label: '' } : null;
       }
+      if (this.script) {
+        g.rend.guide = this.script.guide;
+        if (sim.outcome && !g.replay) return g.finish(sim.outcome.won, sim.outcome.text);
+      }
       const dt = sim.tick - this.lastTick;
       this.lastTick = sim.tick;
       if (this.ch && dt > 0) {
@@ -219,16 +231,26 @@
       if (this.peaceEnd && dt > 0 && sim.tick >= this.peaceEnd && sim.tick - dt < this.peaceEnd) {
         g.banner('Ceasefire over', 'The computer may attack from now on', '#ff9a6b'); R.Snd.play('alert');
       }
-      if (dt > 0 && !this.tut && this.hintsOn && !g.watching()) this.tips(g);
+      if (dt > 0 && !this.tut && !(this.script && g.opts.scenario !== 'survival') && this.hintsOn && $('radio').classList.contains('hidden') && !g.watching()) this.tips(g);
       this.panel(g);
     },
-    event(g, ev) { /* reserved: events the coach may react to */ },
+    event(g, ev) {
+      if (ev.type === 'radio') R.Story.radio(ev.who, ev.text);
+      else if (ev.type === 'beacon') { g.rend.beacon(ev.x, ev.y, '#ff6b62'); g.say('Enemies gathering: see the red marker on the minimap'); R.Snd.play('ping'); }
+      else if (ev.type === 'wave') { g.banner(ev.text, ev.sub, ev.done ? '#6dff8a' : '#ff9a6b'); R.Snd.play(ev.done ? 'done' : 'alert'); }
+      else if (ev.type === 'perk') { g.banner(ev.text, 'Reward collected'); R.Snd.play('promo'); }
+    },
     panel(g) {
       const el = $('obj');
       if (el.classList.contains('hidden')) return;
       const sim = g.sim, p = sim.players[g.me];
       let h = '';
-      if (this.tut) {
+      if (this.script) {
+        const s = this.script, m = R.missionById(g.opts.scenario);
+        h = `<div class="ot">${m ? 'Mission · ' + esc(m.name) : 'Survival'}</div><ul>${s.goals.map(o => `<li class="${o.state}">${esc(o.text)}</li>`).join('')}</ul>`;
+        if (s.timer) h += `<p class="otime">${esc(s.timer.label)}: <b>${clock(s.timer.secs)}</b></p>`;
+        if (s.choice && !g.watching()) h += `<p><b>Pick a reward:</b></p>${s.choice.map(c => `<button class="perk" data-a="perk" data-i="${c.i}"><b>${esc(c.name)}</b> ${esc(c.desc)}</button>`).join('')}`;
+      } else if (this.tut) {
         const s = STEPS[this.step];
         h = `<div class="ot">Boot Camp · step ${this.step + 1} of ${STEPS.length}</div><p>${s.text(p)}</p>` +
           (this.step < STEPS.length - 1 ? '<button data-a="skip">Skip this step</button>' : '');
@@ -291,7 +313,7 @@
     hideHint() { $('hint').classList.add('hidden'); }
   };
 
-  $('obj').addEventListener('mousedown', e => { const b = e.target.closest('button'); if (b && b.dataset.a === 'skip') { e.stopPropagation(); C.skip(R.game); } });
+  $('obj').addEventListener('mousedown', e => { const b = e.target.closest('button'); if (b && b.dataset.a === 'perk') { e.stopPropagation(); R.game.cmd({ type: 'perk', i: +b.dataset.i }); } else if (b && b.dataset.a === 'skip') { e.stopPropagation(); C.skip(R.game); } });
   $('hint').addEventListener('mousedown', e => {
     const b = e.target.closest('button'); if (!b) return;
     e.stopPropagation();
